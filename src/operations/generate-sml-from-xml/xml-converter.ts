@@ -2512,11 +2512,19 @@ const MAX_UNIQUE_NAME_LENGTH = 63;
  * hash suffix as the only (unreadable) distinguishing feature. Splitting the surviving budget
  * between head and tail keeps the distinguishing text legible in the common case where the
  * difference between two colliding names is near the front, the back, or both.
+ *
+ * `maxLength` defaults to SML's own 63-char limit, but a caller that's about to append a
+ * fixed literal suffix (e.g. buildCatalogYaml's ".catalog") passes a smaller budget so the
+ * truncated name plus that suffix together still fit — confirmed on real customer data: a
+ * catalog's unique_name is built from the raw schema name with no truncation at all today,
+ * so a schema name just one character too long (64 after appending ".catalog") reaches the
+ * Design Center as an invalid unique_name with no indication why, forcing the customer to
+ * hand-abbreviate their own project name to work around it.
  */
-function truncateUniqueName(name: string): string {
-  if (name.length <= MAX_UNIQUE_NAME_LENGTH) return name;
+function truncateUniqueName(name: string, maxLength: number = MAX_UNIQUE_NAME_LENGTH): string {
+  if (name.length <= maxLength) return name;
   const hash = createHash("sha1").update(name).digest("hex").slice(0, 8);
-  const budget = MAX_UNIQUE_NAME_LENGTH - hash.length - 2; // 2 underscore separators
+  const budget = maxLength - hash.length - 2; // 2 underscore separators
   const headLen = Math.ceil(budget * 0.55);
   const tailLen = budget - headLen;
   return `${name.slice(0, headLen)}_${hash}_${name.slice(name.length - tailLen)}`;
@@ -4797,8 +4805,15 @@ function buildCatalogYaml(
    * <data-set>'s <properties> — see the `dataset_properties` property in the SML reference. */
   datasetProperties?: Map<string, Record<string, boolean>>,
 ): string {
+  // Unlike every other generated object, the catalog's own unique_name used to be built
+  // straight from the raw schema name with no safeName()/truncateUniqueName() treatment at
+  // all — confirmed on real customer data: a schema name that lands at 64 characters once
+  // ".catalog" is appended (one over SML's 63-char limit) reaches the Design Center as a
+  // bare invalid-unique_name error, with nothing pointing back at this file as the cause.
+  const catalogSuffix = ".catalog";
+  const safeCatalogName = truncateUniqueName(safeName(catalogName), MAX_UNIQUE_NAME_LENGTH - catalogSuffix.length);
   const obj: Record<string, unknown> = {
-    unique_name: `${catalogName}.catalog`,
+    unique_name: `${safeCatalogName}${catalogSuffix}`,
     object_type: "catalog",
     label: catalogName,
     version: 1.5,
