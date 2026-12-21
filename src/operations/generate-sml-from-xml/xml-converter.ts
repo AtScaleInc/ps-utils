@@ -87,6 +87,7 @@ export async function convertXmlToSml(
   const rptModels: ModelRecord[] = [];
   const rptOmissions: OmissionRecord[] = [];
   const rptUnboundByCube: CubeBindingRecord[] = [];
+  const rptRenamedObjects: RenamedObjectRecord[] = [];
 
   // Structural omissions: check for XML features the converter doesn't handle. Perspectives
   // ARE converted (see Phase 7d, per-cube, below) — individual objects a perspective
@@ -280,13 +281,17 @@ export async function convertXmlToSml(
   // <keyed-attribute-ref>, which is always a secondary attribute).
   const metricalAttrDef = new Map<string, MetricalAttrDef>();
   // A plain <attribute> can instead carry <properties><dynamic-constraint><user-constraint
-  // enabled="true"/></dynamic-constraint></properties> — AtScale's row-level-security
-  // binding, wiring a hidden dimension/table pair to the engine's per-user constraint
-  // system rather than to a normal fact-to-dimension join. It has no measure/count/sum
-  // type, so the loop below never builds a metricalAttrDef entry for it, but it is still
-  // real, active content — recorded here so the schema-level dimension it's attached to
-  // (checked further down, once schemaDims/referencedDimNames exist) isn't misclassified
-  // as dead schema cruft just because no cube ever joins to it.
+  // enabled="true"/></dynamic-constraint></properties> (or <group-constraint>, AtScale's
+  // group-scoped equivalent — same mechanism, same SML row_security id_type: user | group
+  // distinction) — AtScale's row-level-security binding, wiring a hidden dimension/table pair
+  // to the engine's per-user or per-group constraint system rather than to a normal
+  // fact-to-dimension join. It has no measure/count/sum type, so the loop below never builds
+  // a metricalAttrDef entry for it, but it is still real, active content — recorded here so
+  // the schema-level dimension it's attached to (checked further down, once
+  // schemaDims/referencedDimNames exist) isn't misclassified as dead schema cruft just
+  // because no cube ever joins to it. Confirmed on real customer data missing group-scoped
+  // security dimensions entirely (e.g. "Buyer Security") until this checked both constraint
+  // kinds — checking only user-constraint silently dropped every group-constraint one.
   const rlsBoundAttrIds = new Set<string>();
   function ingestMetricalAttrs(attrsEl: Record<string, unknown>): void {
     for (const attrEl of arr(attrsEl.attribute)) {
@@ -298,10 +303,11 @@ export async function convertXmlToSml(
         | undefined;
       if (!props) continue;
       const dynamicConstraintEl = first(arr(props["dynamic-constraint"])) as Record<string, unknown> | undefined;
-      const userConstraintEl = dynamicConstraintEl
-        ? (first(arr(dynamicConstraintEl["user-constraint"])) as Record<string, unknown> | undefined)
+      const constraintEl = dynamicConstraintEl
+        ? ((first(arr(dynamicConstraintEl["user-constraint"])) ??
+            first(arr(dynamicConstraintEl["group-constraint"]))) as Record<string, unknown> | undefined)
         : undefined;
-      if (userConstraintEl && a(userConstraintEl, "enabled") !== "false") rlsBoundAttrIds.add(id);
+      if (constraintEl && a(constraintEl, "enabled") !== "false") rlsBoundAttrIds.add(id);
       const typeEl = first(arr(props.type)) as Record<string, unknown> | undefined;
       if (!typeEl) continue;
 
@@ -444,7 +450,12 @@ export async function convertXmlToSml(
   const dimIdToName = new Map<string, string>();
   const dimNameClaimedBy = new Map<string, string>();
   function resolveDimName(dim: Record<string, unknown>): string | undefined {
-    const rawName = a(dim, "name");
+    // Trimmed because the source schema can carry an accidental leading/trailing space on
+    // a <dimension name="..."> attribute (seen in production exports); left untrimmed, that
+    // space becomes part of unique_name itself — forcing YAML to quote it and producing an
+    // identifier that looks syntactically wrong wherever it's referenced.
+    const untrimmedName = a(dim, "name");
+    const rawName = untrimmedName?.trim();
     if (!rawName) return undefined;
     const id = a(dim, "id");
     if (!id) return rawName;
@@ -456,6 +467,19 @@ export async function convertXmlToSml(
       let n = 2;
       while (dimNameClaimedBy.has(`${rawName}_${n}`)) n++;
       finalName = `${rawName}_${n}`;
+      rptRenamedObjects.push({
+        category: "Dimension",
+        original: rawName,
+        renamed: finalName,
+        reason: "Collides with a different dimension of the same name elsewhere in the schema — disambiguated so neither is silently overwritten.",
+      });
+    } else if (untrimmedName && untrimmedName !== rawName) {
+      rptRenamedObjects.push({
+        category: "Dimension",
+        original: untrimmedName,
+        renamed: finalName,
+        reason: "Source name had a leading/trailing space — trimmed so the identifier doesn't require YAML quoting.",
+      });
     }
     dimNameClaimedBy.set(finalName, id);
     dimIdToName.set(id, finalName);
@@ -464,11 +488,45 @@ export async function convertXmlToSml(
 
   // Schema-level shared dimensions (keyed by name)
   const schemaDims = new Map<string, Record<string, unknown>>();
-  for (const dimsSec of arr(schemaEl.dimensions)) {
-    for (const dim of arr(dimsSec.dimension)) {
-      const name = resolveDimName(dim as Record<string, unknown>);
-      if (name) schemaDims.set(name, dim as Record<string, unknown>);
-    }
+  const schemaDimEls = arr(schemaEl.dimensions).flatMap((dimsSec) =>
+    arr(dimsSec.dimension),
+  ) as Record<string, unknown>[];
+  // Prefer a dimension whose name is already clean (no leading/trailing space) over one
+  // that needs trimming, when two elements collide on the same trimmed name — otherwise
+  // which one keeps the plain unique_name is pure document-order luck, and a dimension
+  // actually used by a cube can just as easily lose the plain name to one that isn't
+  // (confirmed on real customer data: a live "Measure Attributes" dimension lost its
+  // plain name to an unused duplicate purely because the unused one happened to appear
+  // first in the file). The reorder below is scoped to exactly the positions a
+  // colliding group already occupies, so every other
+  // dimension's processing order — and therefore its position in schemaDims and in the
+  // generated report — is untouched.
+  const groupPositions = new Map<string, number[]>();
+  schemaDimEls.forEach((dim, i) => {
+    const raw = a(dim, "name")?.trim();
+    if (!raw) return;
+    const positions = groupPositions.get(raw) ?? [];
+    positions.push(i);
+    groupPositions.set(raw, positions);
+  });
+  const isCleanName = (dim: Record<string, unknown>): boolean => {
+    const untrimmed = a(dim, "name");
+    return untrimmed === untrimmed?.trim();
+  };
+  const processingOrder = schemaDimEls.map((_, i) => i);
+  for (const positions of groupPositions.values()) {
+    if (positions.length < 2) continue;
+    // Array.prototype.sort is stable, so this moves clean entries ahead of dirty ones
+    // while preserving each subgroup's original relative order among themselves.
+    const reordered = [...positions].sort(
+      (posA, posB) => Number(isCleanName(schemaDimEls[posB])) - Number(isCleanName(schemaDimEls[posA])),
+    );
+    positions.forEach((pos, k) => { processingOrder[pos] = reordered[k]; });
+  }
+  for (const idx of processingOrder) {
+    const dim = schemaDimEls[idx];
+    const name = resolveDimName(dim);
+    if (name) schemaDims.set(name, dim);
   }
 
   // Per-cube inline dimensions (emitted later, scoped to each cube)
@@ -574,6 +632,7 @@ export async function convertXmlToSml(
       item: r.dimName,
       reason: r.reason,
       recommendation: "Review this dimension's fact-table bindings manually — some levels may need a relationship instead of a direct column, or the source data types must be reconciled before it can be modeled as a shared degenerate dimension.",
+      included: true,
     });
   }
 
@@ -821,22 +880,32 @@ export async function convertXmlToSml(
           // An attribute with no key-ref and no attribute-ref anywhere (a genuinely
           // incomplete/orphaned definition left over in the source schema — see
           // m_MEASURE_B_sum_2 for a representative example) falls back to guessing a column
-          // from the attribute's own name. When the target dataset declares its physical
-          // columns and the guess doesn't match any of them, that guess is worthless —
-          // without this check it manufactures a "phantom" column (string-typed, since
-          // nothing else is known about it) and binds the metric to a column the real table
-          // doesn't have, instead of being reported as unresolved like every other measure
-          // this converter genuinely can't place.
-          const knownColumns = datasetNameToPhysical.get(measureDatasetName)?.columns;
-          const isUnverifiableGuess = !resolvedFromReference && !!knownColumns?.length && !knownColumns.some((c) => c.name === column);
+          // from the attribute's own name. That guess is never trustworthy on its own: the
+          // reference converter treats a measure with no real reference as a dead duplicate
+          // and drops it outright (confirmed directly against its own log output — it
+          // explicitly reports "Removing N measure(s) ... because they are duplicates and
+          // unused" for exactly this shape, by id), not merely something to accept when the
+          // guessed name happens to coincidentally match a column the dataset genuinely
+          // declares for an unrelated reason. Rejecting unconditionally whenever there's no
+          // real reference — rather than only when the guess doesn't match any known column —
+          // closes that loophole: a coincidental name match previously let a dead measure win
+          // a project-wide name collision against the real, live measure it was supposed to
+          // have been replaced by, handing the real one an illegible cube-suffixed name
+          // instead of the plain one it should keep once the dead duplicate is excluded.
+          const isUnverifiableGuess = !resolvedFromReference;
           if (!column || !measureDatasetName || isUnverifiableGuess) {
+            const guessMatchesRealColumn =
+              isUnverifiableGuess &&
+              !!datasetNameToPhysical.get(measureDatasetName)?.columns?.some((c) => c.name === column);
             rptOmissions.push({
               category: "Metric",
               item: attrNameRaw,
               reason: !measureDatasetName
                 ? "No fact dataset could be identified for this cube"
                 : isUnverifiableGuess
-                  ? `Could not resolve a real column reference for this measure (no key-ref or attribute-ref) — guessed column "${column}" from the attribute's own name, but ${measureDatasetName} has no such column`
+                  ? guessMatchesRealColumn
+                    ? `No key-ref or attribute-ref ties this measure to any column — "${column}" (guessed from the attribute's own name) happens to exist on ${measureDatasetName}, but nothing in the schema confirms this specific measure is bound to it, matching the reference converter's own treatment of this shape as a dead duplicate`
+                    : `Could not resolve a real column reference for this measure (no key-ref or attribute-ref) — guessed column "${column}" from the attribute's own name, but ${measureDatasetName} has no such column`
                   : "Could not resolve the measure column reference from attribute-ref mapping",
               recommendation: "Add this measure manually to the appropriate metrics/*.yml file after verifying the fact table column name.",
             });
@@ -868,6 +937,7 @@ export async function convertXmlToSml(
                   item: attrNameRaw,
                   reason: `Semi-additive aggregation function "${aggFnText}" has no SML equivalent, or its non-summarized attribute could not be identified — converted as a plain ${aggregation} metric instead.`,
                   recommendation: "Verify whether this measure needs a manually-added semi_additive block after conversion.",
+                  included: true,
                 });
               }
             }
@@ -946,6 +1016,12 @@ export async function convertXmlToSml(
               logger.log(`  → metrics/${fname}.yml (renamed — "${uniqueName}" already denotes a different measure elsewhere)`);
               metricNames.push({ uniqueName: altUniqueName, folder: folder || undefined });
               rptMetrics.push({ name: altUniqueName, label, file: `metrics/${fname}.yml`, metricType: "measure", aggregation, folder: folder || undefined, isHidden: !visible });
+              rptRenamedObjects.push({
+                category: "Measure",
+                original: uniqueName,
+                renamed: altUniqueName,
+                reason: "Collides with a different measure of the same name defined elsewhere in the schema — disambiguated per-cube so neither definition is lost.",
+              });
             } else {
               rptOmissions.push({
                 category: "Metric",
@@ -1029,6 +1105,12 @@ export async function convertXmlToSml(
               logger.log(`  → metrics/${fname}.yml (renamed — "${uniqueName}" already denotes a different measure elsewhere)`);
               metricNames.push({ uniqueName: altUniqueName, folder: folder || undefined });
               rptMetrics.push({ name: altUniqueName, label, file: `metrics/${fname}.yml`, metricType: "measure", aggregation: "percentile", folder: folder || undefined, isHidden: !visible });
+              rptRenamedObjects.push({
+                category: "Measure",
+                original: uniqueName,
+                renamed: altUniqueName,
+                reason: "Collides with a different measure of the same name defined elsewhere in the schema — disambiguated per-cube so neither definition is lost.",
+              });
             } else {
               rptOmissions.push({
                 category: "Metric",
@@ -1077,11 +1159,17 @@ export async function convertXmlToSml(
               const fname = safeFilename(altUniqueName);
               output.set(
                 `metrics/${fname}.yml`,
-                buildCalcMemberYaml(altUniqueName, label, rewriteDimensionRefs(rewriteMeasureRefs(unescapeHtml(exprEl), measureRefMap), dimRefMap), format, folder, visible, description),
+                buildCalcMemberYaml(altUniqueName, label, rewriteDimensionRefs(rewriteMeasureRefs(unescapeHtml(exprEl).replace(/\t/g, "  "), measureRefMap), dimRefMap), format, folder, visible, description),
               );
               logger.log(`  → metrics/${fname}.yml (renamed — "${uniqueName}" already denotes a different measure elsewhere)`);
               metricNames.push({ uniqueName: altUniqueName, folder: folder || undefined });
               rptMetrics.push({ name: altUniqueName, label, file: `metrics/${fname}.yml`, metricType: "calculated_measure", folder: folder || undefined, isHidden: !visible });
+              rptRenamedObjects.push({
+                category: "Calculated Measure",
+                original: uniqueName,
+                renamed: altUniqueName,
+                reason: "Collides with a different calculated measure of the same name defined elsewhere in the schema — disambiguated per-cube so neither definition is lost.",
+              });
             } else {
               rptOmissions.push({
                 category: "Metric",
@@ -1102,7 +1190,7 @@ export async function convertXmlToSml(
           // with an unrecognized "formula" key.
           output.set(
             `metrics/${fname}.yml`,
-            buildCalcMemberYaml(uniqueName, label, rewriteDimensionRefs(rewriteMeasureRefs(unescapeHtml(exprEl), measureRefMap), dimRefMap), format, folder, visible, description),
+            buildCalcMemberYaml(uniqueName, label, rewriteDimensionRefs(rewriteMeasureRefs(unescapeHtml(exprEl).replace(/\t/g, "  "), measureRefMap), dimRefMap), format, folder, visible, description),
           );
           logger.log(`  → metrics/${fname}.yml`);
           metricNames.push({ uniqueName, folder: folder || undefined });
@@ -1469,6 +1557,7 @@ export async function convertXmlToSml(
           item: pm.uniqueName,
           reason: "Semi-additive metric's non-summarized dimension level matches more than one relationship in this cube (likely a role-played dimension) — which specific role was intended can't be determined, so it was converted without a semi_additive block rather than risk attaching it to the wrong one.",
           recommendation: `Manually add a semi_additive block (position: ${pm.position}) to metrics/${pm.fname}.yml, choosing the correct role-played relationship.`,
+          included: true,
         });
         continue;
       }
@@ -1478,6 +1567,7 @@ export async function convertXmlToSml(
           item: pm.uniqueName,
           reason: "Semi-additive metric's non-summarized dimension level could not be resolved to a model relationship or a degenerate dimension — converted without a semi_additive block.",
           recommendation: `Manually add a semi_additive block (position: ${pm.position}) to metrics/${pm.fname}.yml, using relationships or degenerate_dimensions as appropriate.`,
+          included: true,
         });
         continue;
       }
@@ -1592,6 +1682,14 @@ export async function convertXmlToSml(
         ? `  → calculations/${pc.fname}.yml (renamed — "${pc.renamedFrom}" already denotes a different calculated member elsewhere)`
         : `  → calculations/${pc.fname}.yml`,
     );
+    if (pc.renamedFrom) {
+      rptRenamedObjects.push({
+        category: "Calculated Member",
+        original: pc.renamedFrom,
+        renamed: pc.uniqueName,
+        reason: "Collides with a different calculated member of the same name defined elsewhere in the schema — disambiguated per-cube so neither definition is lost.",
+      });
+    }
   }
 
   // ---------------------------------------------------------------
@@ -1957,7 +2055,7 @@ export async function convertXmlToSml(
   const readme = buildReadme(
     catalogName, connName, opts.xmlFileName,
     rptDatasets, rptDimensions, rptMetrics, rptModels, rptOmissions, rptUnboundByCube,
-    rptTruncatedNames,
+    rptTruncatedNames, rptRenamedObjects,
   );
   output.set("README.md", readme);
   logger.log(`  → README.md`);
@@ -2170,6 +2268,13 @@ interface OmissionRecord {
   item: string;
   reason: string;
   recommendation: string;
+  /** True when the item is actually present in the generated output, just without some
+   *  optimization or enhancement this converter couldn't safely apply (e.g. a semi-additive
+   *  override, or a shared_degenerate_columns merge) — as opposed to the default/undefined
+   *  case, where the item was left out of the output entirely. Read by buildReadme() to
+   *  report these under a separate "flagged for review" heading instead of alongside items
+   *  that never shipped, so a customer doesn't mistake "included with a caveat" for "missing." */
+  included?: boolean;
 }
 
 /** An identifier long enough to need truncateUniqueName's interior-hash shortening — logged
@@ -2178,6 +2283,20 @@ interface TruncatedNameRecord {
   category: string;
   original: string;
   truncated: string;
+}
+
+/** An object whose unique_name had to be changed from a naive reading of the source XML —
+ *  either trimmed (an accidental leading/trailing space) or suffixed to disambiguate a
+ *  collision with a different, same-named object elsewhere in the schema. Any BI tool
+ *  report or dashboard that references the pre-change name as its query name will need
+ *  updating once a model carrying this change is (re)deployed, which is why this is
+ *  reported separately from Truncated Identifiers (a truncation is driven by a length
+ *  limit, not a collision, but both change what a BI tool sees as the query name). */
+interface RenamedObjectRecord {
+  category: string;
+  original: string;
+  renamed: string;
+  reason: string;
 }
 
 /** Metadata extracted alongside YAML during dimension conversion. */
@@ -2195,6 +2314,12 @@ interface DimMeta {
     uniqueName: string;
     fromDataset: string;
     fromColumns: string[];
+    /** The HOST's own hierarchy/level this relationship originates from — required by the
+     *  live engine for an embedded relationship (confirmed by a real "Non-existing hierarchy
+     *  named 'undefined'" validation error when these were omitted); the SML reference docs
+     *  mark both optional, but that's only true for type: snowflake. */
+    fromHierarchy: string;
+    fromLevel: string;
     toDimension: string;
     toLevel: string;
   }>;
@@ -2316,6 +2441,13 @@ function toTitleCase(s: string): string {
 /** Convert a name to a safe filesystem/unique_name slug (no special chars). */
 function safeName(s: string): string {
   return s
+    // Trim first, matching resolveDimName()'s handling of dimensions — a leading/trailing
+    // space is the same invisible-duplicate defect documented there (a user dodging the
+    // Design Center's hard-blocked duplicate-name check), not a character this identifier
+    // should actually carry. Trimming here, before the internal space is preserved below,
+    // keeps that defect from reappearing for measures/hierarchies/levels now that a plain
+    // space is no longer swept into the generic "_" catch-all.
+    .trim()
     // Spell out comparison operators before the generic strip below turns them into an
     // indistinguishable "_" — otherwise "X > 1M" and "X < 1M" collapse toward the same
     // unique_name and the direction of the comparison is lost from the identifier entirely
@@ -2324,9 +2456,49 @@ function safeName(s: string): string {
     .replace(/>=/g, "_ge_")
     .replace(/</g, "_lt_")
     .replace(/>/g, "_gt_")
-    .replace(/[^a-zA-Z0-9_\-]/g, "_")
-    .replace(/_{2,}/g, "_")
-    .replace(/^_|_$/g, "");
+    // $ still gets spelled out for the same reason "%" used to: a schema can legitimately
+    // define both a dollar-amount and a non-dollar variant of the same calc member name
+    // (e.g. "Contr Margin $" alongside a plain "Contr Margin") — two objects that were never
+    // actually in conflict. Stripping the symbol to an indistinguishable "_" (which then
+    // collapses away entirely, since it's almost always trailing) makes them collide here
+    // even though neither the product nor the user ever treated them as duplicates,
+    // triggering an unnecessary collision rename for two objects that didn't need one. "%" is
+    // left alone instead and allowed through the generic strip below, for the same reason a
+    // plain space is: no SML requirement forces it to become anything else, and spelling it
+    // out as "_pct" changed the deployed query name for every percentage-named measure with
+    // no corresponding benefit.
+    .replace(/\$/g, "_usd")
+    // Same reasoning again for "." — confirmed on real customer data: "Avg Trade Count" and
+    // "Avg. Trade Count" (an abbreviation-style period, not a decimal) are two different,
+    // never-conflicting calculated members whose names collapse to the same unique_name once
+    // the period is stripped to an indistinguishable "_" between two other underscores.
+    .replace(/\./g, "_dot_")
+    // A plain internal space is left alone rather than swept into "_" by the generic strip
+    // below — SML tolerates a space in unique_name just fine (confirmed empirically: a
+    // dimension's unique_name already carries one unquoted, since resolveDimName() never ran
+    // it through this function at all). Converting every space to "_" here bought nothing but
+    // a BI-tool compatibility break — the deployed query name silently changed for every
+    // multi-word measure, hierarchy, and level name, with no SML requirement forcing that
+    // change. A run of multiple spaces is left alone too, for the same reason: confirmed on
+    // real customer data (11 "IP Allowed/Paid Amount Excluded" measures with a genuine double
+    // space in their source name) — collapsing it would have been yet another invented
+    // transformation nothing requires, this time working against the stated goal of this
+    // function (match the source name exactly) instead of toward it.
+    // A run of multiple underscores is left alone for the exact same reason, and this one's
+    // confirmed on real customer data too, more seriously: a calculated member's actual
+    // source `name=` was "Paid_Amount_PMPM__Calendar_Year__Current" — a literal double
+    // underscore the authoring tool put there — collapsed to single by this line for every
+    // one of 366 calculated members in that file, destroying their real identifiers rather
+    // than cleaning up an artifact of this function's own substitutions.
+    //
+    // A leading/trailing underscore that's actually part of the source name is left alone too
+    // — confirmed on real customer data a third time: a calculated member's source `name=`
+    // was literally "_DEMOS__Calendar_Year__Trend", and stripping the leading "_" here
+    // silently dropped a character that was never an artifact of this function's own
+    // substitutions in the first place. There's no SML requirement an identifier can't start
+    // or end with "_" — this was the same unverified "cleanup" mistake as the two above it,
+    // just not yet caught on real data until now.
+    .replace(/[^a-zA-Z0-9_\-% ]/g, "_");
 }
 
 /** SML unique_name values must not exceed this length. */
@@ -2340,11 +2512,19 @@ const MAX_UNIQUE_NAME_LENGTH = 63;
  * hash suffix as the only (unreadable) distinguishing feature. Splitting the surviving budget
  * between head and tail keeps the distinguishing text legible in the common case where the
  * difference between two colliding names is near the front, the back, or both.
+ *
+ * `maxLength` defaults to SML's own 63-char limit, but a caller that's about to append a
+ * fixed literal suffix (e.g. buildCatalogYaml's ".catalog") passes a smaller budget so the
+ * truncated name plus that suffix together still fit — confirmed on real customer data: a
+ * catalog's unique_name is built from the raw schema name with no truncation at all today,
+ * so a schema name just one character too long (64 after appending ".catalog") reaches the
+ * Design Center as an invalid unique_name with no indication why, forcing the customer to
+ * hand-abbreviate their own project name to work around it.
  */
-function truncateUniqueName(name: string): string {
-  if (name.length <= MAX_UNIQUE_NAME_LENGTH) return name;
+function truncateUniqueName(name: string, maxLength: number = MAX_UNIQUE_NAME_LENGTH): string {
+  if (name.length <= maxLength) return name;
   const hash = createHash("sha1").update(name).digest("hex").slice(0, 8);
-  const budget = MAX_UNIQUE_NAME_LENGTH - hash.length - 2; // 2 underscore separators
+  const budget = maxLength - hash.length - 2; // 2 underscore separators
   const headLen = Math.ceil(budget * 0.55);
   const tailLen = budget - headLen;
   return `${name.slice(0, headLen)}_${hash}_${name.slice(name.length - tailLen)}`;
@@ -2501,16 +2681,43 @@ function rewriteDimensionRefs(text: string, dimRefMap: Map<string, Map<string, s
   });
 }
 
-/** Convert a name to a safe filename (lowercase, hyphens). */
+/**
+ * Convert a name to a safe filename (lowercase, hyphens).
+ *
+ * Unlike safeName(), "%" is spelled out here rather than left alone: safeName() preserves a
+ * literal "%" in unique_name because two calculated members like "Contr Margin %" and "Contr
+ * Margin" are genuinely distinct objects that were never in conflict (see safeName()'s
+ * comment). But a filename can't represent "%" at all — the generic strip below collapses it
+ * to "-", which then trims away as a trailing/duplicate separator, so both names land on the
+ * identical path calculations/contr-margin.yml and the second one silently overwrites the
+ * first in the output map. Spelling it out here keeps the filenames distinct while leaving
+ * unique_name itself untouched.
+ */
 function safeFilename(s: string): string {
   return s
     .toLowerCase()
+    .replace(/%/g, "pct")
     .replace(/[^a-z0-9\-_.]/g, "-")
     .replace(/-{2,}/g, "-")
     .replace(/^-|-$/g, "");
 }
 
-/** Unescape HTML entities from XML-encoded SQL or MDX. */
+/**
+ * Unescape HTML entities from XML-encoded SQL or MDX.
+ *
+ * Normalizes `\r\n`/lone `\r` to `\n` once every entity is decoded, and trims trailing
+ * whitespace off each line. Source XML authored on Windows (the installer/jar converter,
+ * or hand-edited SQL) often encodes its line breaks as `&#xD;&#xA;`; left as literal `\r`
+ * characters, js-yaml refuses block-scalar (`|`) style for the resulting string — it falls
+ * back to a double-quoted, fully-escaped single line (confirmed: a `\n`-only string dumps as
+ * a readable `|-` block, the same string with `\r\n` dumps as `"...\r\n..."`). That unreadable
+ * form is what got hand-edited in the field: someone adding a literal `"` inside the SQL ends
+ * the YAML string early and the file fails to parse, while an editor who removes the
+ * surrounding quotes to fix that produces SQL Snowflake never sees quoted/escaped correctly.
+ * Every SQL/MDX value in this file is decoded through this one function, so fixing it here
+ * — rather than at each of its call sites — guarantees the resulting YAML always has a
+ * chance at block-scalar style regardless of the source's line-ending convention.
+ */
 function unescapeHtml(s: string): string {
   return s
     .replace(/&#xA;/g, "\n")
@@ -2520,7 +2727,9 @@ function unescapeHtml(s: string): string {
     .replace(/&#34;/g, '"')
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">");
+    .replace(/&gt;/g, ">")
+    .replace(/\r\n|\r/g, "\n")
+    .replace(/[ \t]+$/gm, "");
 }
 
 /** Map XML aggregation string → SML calculation_method. */
@@ -2687,14 +2896,13 @@ function collectMeasureColumns(
         // recorded against the wrong dataset, which manufactures a "phantom" column on
         // the cube's first fact dataset instead of the one the measure actually lives on.
         const measureDatasetName = keyRefAuthEntry?.datasetName ?? colRef?.datasetName ?? factDatasetName;
-        // A name-guessed column (no real key-ref/attribute-ref backing it at all) is only
-        // trustworthy when it actually matches a column the dataset declares. Recording an
-        // unverifiable guess here manufactures a phantom column (defaulted to a "string"
-        // data_type, since nothing else is known about it) that the real table doesn't have
-        // — Phase 4 independently rejects the same measure as unresolved, so it shouldn't
-        // leave this phantom column behind for it.
-        const knownColumns = datasetNameToPhysical.get(measureDatasetName)?.columns;
-        const isUnverifiableGuess = !resolvedFromReference && !!knownColumns?.length && !knownColumns.some((c) => c.name === column);
+        // A name-guessed column (no real key-ref/attribute-ref backing it at all) is never
+        // trustworthy, regardless of whether it happens to match a column the dataset
+        // declares — see the matching comment in the Phase 4 measure loop for why a
+        // coincidental name match isn't good enough. Recording it here anyway would
+        // manufacture a phantom column (defaulted to a "string" data_type, since nothing
+        // else is known about it) for a measure Phase 4 independently excludes.
+        const isUnverifiableGuess = !resolvedFromReference;
         if (column && !isUnverifiableGuess) addReferencedColumn(measureDatasetName, column);
       }
     }
@@ -3167,16 +3375,23 @@ function collectAttributeDimensionOwnership(
  *
  * `refId` names the ref-path (not a key-ref id directly) — refPathIdToKeyRefId bridges it to
  * the key-ref id that actually carries it, which keyMap then resolves to every dataset bound
- * to that id. `to.level` names a level of THIS (host) dimension, not the target's — confirmed
- * against the reference `dim_room.yml`/`dim-property` example in resources/verticals: the
- * live engine looks it up as one of the host dimension's own attributes and rejects the
- * relationship outright if it isn't. The keyed-attribute-ref's own enclosing level is exactly
- * that — the host-side grain this snowflake join attaches to — so the caller passes it in
- * rather than this function trying to derive one from the target side.
+ * to that id. `to.level` names a level of the TARGET dimension, not the host's — confirmed by
+ * a live validation error on real customer data ("the dimension 'Client' has no attribute:
+ * 'Membership'") after this function spent a while emitting the host's own enclosing level
+ * name instead. The resources/verticals `dim_room.yml`/`dim-property` reference example this
+ * was originally read from doesn't actually distinguish the two: its target level
+ * (`la_property_id`) happens to be named identically on both the host and target dimensions,
+ * so either interpretation produced the same string there. attrId is itself some level's own
+ * primary-attribute in the target dimension (that's how attrIdToDimName learns the target
+ * dimension in the first place) — primaryAttrIdToLevelRef, already computed once for exactly
+ * this id by collectAttributeDimensionOwnership, gives that level's own disambiguated
+ * unique_name directly, so there's no reason to re-derive it here.
  *
  * Returns undefined (caller reports an omission) when the join can't be traced end to end: no
  * bridging key-ref, no entry for the host dataset itself, no complete counterpart, the target
- * attribute's owning dimension is unknown, or it resolves back to this same dimension.
+ * attribute's owning dimension is unknown, it resolves back to this same dimension, or attrId
+ * isn't itself a level's primary-attribute anywhere (e.g. it's only ever a secondary
+ * attribute) — there's no single target level to name in that case.
  *
  * A key-ref id names an abstract <attribute-key>, not a join-specific pairing, so it can be
  * redeclared by other, unrelated datasets elsewhere in the schema — keyMap.get(hostKeyRefId)
@@ -3189,41 +3404,56 @@ function resolveSnowflakeRelationship(
   refId: string,
   attrId: string,
   hostDimName: string,
+  hostHierUniqueName: string,
   hostLevelUniqueName: string,
   hostDatasetName: string,
   keyMap: Map<string, KeyRefEntry[]>,
   refPathIdToKeyRefId: Map<string, string>,
   attrIdToDimName: Map<string, string>,
+  primaryAttrIdToLevelRef: Map<string, { dimName: string; hierUniqueName: string; levelUniqueName: string }>,
 ): DimMeta["snowflakeRelationships"][number] | undefined {
   const hostKeyRefId = refPathIdToKeyRefId.get(refId);
   const entries = hostKeyRefId ? keyMap.get(hostKeyRefId) : undefined;
   if (!entries || entries.length < 2) return undefined;
 
-  // Exactly two redeclarations is the ordinary host/target pairing this function has always
-  // handled — keep requiring the target side to be both complete AND unique there, since with
-  // only two candidates there's no other signal to rule out a non-unique "target" that would
-  // fan out the join. Only when the abstract key-ref has been redeclared by MORE than two
-  // datasets (the same key concept reused by other, unrelated host-side tables — see the
-  // comment above) is completeness alone used to single out the one real target, because at
-  // that point requiring uniqueness too would just as often reject the genuine target as a
-  // spurious one, and the host is already pinned down by hostDatasetName instead of by process
-  // of elimination.
-  const hostEntry = entries.find((e) => e.datasetName === hostDatasetName);
+  const targetLevelRef = primaryAttrIdToLevelRef.get(attrId);
+  if (!targetLevelRef) return undefined;
+
+  // unique="true"/"false" turns out not to carry any real signal here — real customer data
+  // has shown confirmed-correct joins on both sides of that flag, so this no longer looks at
+  // it at all. completeness is the only thing that matters:
+  //
+  // The host's own dataset can redeclare this abstract key more than once — confirmed on real
+  // data as two entries for the exact same dataset, one complete (a real column) and one not
+  // (just a <ref-path> pointer carrying no new information, there only to attach the ref-id
+  // this function was asked to resolve). When the host's own dataset has ANY complete
+  // redeclaration, that one is self-sufficient — it already has everything fromColumns needs,
+  // and nothing from a different dataset is required to "confirm" it.
+  //
+  // Only when every one of the host's own redeclarations is incomplete (no column of its own
+  // at all — confirmed on different real data, a different dataset's complete redeclaration
+  // of the same key) does this fall back to borrowing a DIFFERENT dataset's complete entry.
+  // fromColumns still comes from the host's own (incomplete-looking but column-bearing) entry
+  // in that case — the other dataset's entry is only ever used to confirm the key concept is
+  // real, never as the actual column source.
+  const hostCandidates = entries.filter((e) => e.datasetName === hostDatasetName);
+  const hostEntry = hostCandidates.find((e) => e.complete === "true") ?? hostCandidates[0];
+  if (!hostEntry) return undefined;
   const targetEntry =
-    entries.length === 2
-      ? entries.find((e) => e.complete === "true" && e.unique)
-      : entries.find((e) => e.complete === "true" && e !== hostEntry);
-  if (!targetEntry || !hostEntry) return undefined;
+    hostEntry.complete === "true" ? hostEntry : entries.find((e) => e.complete === "true" && e !== hostEntry);
+  if (!targetEntry) return undefined;
 
   const targetDimName = attrIdToDimName.get(attrId);
-  if (!targetDimName || targetDimName === hostDimName) return undefined;
+  if (!targetDimName || targetDimName === hostDimName || targetLevelRef.dimName !== targetDimName) return undefined;
 
   return {
     uniqueName: `${hostDimName.replace(/\s+/g, "")}_${targetDimName.replace(/\s+/g, "")}`,
     fromDataset: `${hostEntry.datasetName}.dataset`,
     fromColumns: hostEntry.columns,
+    fromHierarchy: hostHierUniqueName,
+    fromLevel: hostLevelUniqueName,
     toDimension: targetDimName,
-    toLevel: hostLevelUniqueName,
+    toLevel: targetLevelRef.levelUniqueName,
   };
 }
 
@@ -3473,6 +3703,13 @@ function buildDimensionYaml(
 
   for (const hierEl of arr(dimEl.hierarchy)) {
     const hierName = a(hierEl, "name") ?? "Hierarchy";
+    // This dimension's own hierarchy unique_name, already disambiguated once by
+    // collectAttributeDimensionOwnership — needed below as the host side of an embedded
+    // relationship's from.hierarchy, so it has to agree with the SAME name buildDimensionYaml
+    // itself gives this hierarchy later in this function (the hierarchies: array below).
+    const hierId = a(hierEl, "id");
+    const hostHierUniqueName =
+      (hierId && hierarchyIdToRef.get(hierId)?.hierUniqueName) || truncateUniqueName(safeName(hierName));
     const hierProps = first(arr(hierEl.properties)) as Record<string, unknown> | undefined;
     const hierCaption = hierProps ? s(first(arr(hierProps.caption))) : undefined;
     const hierFolder = hierProps ? s(first(arr(hierProps.folder))) : undefined;
@@ -3610,30 +3847,17 @@ function buildDimensionYaml(
         const refId = a(kref, "ref-id");
         if (!attrId) continue;
         if (refId) {
-          const resolved = resolveSnowflakeRelationship(refId, attrId, dimName, levelUniqueName, authEntry.datasetName, keyMap, refPathIdToKeyRefId, attrIdToDimName);
+          const resolved = resolveSnowflakeRelationship(refId, attrId, dimName, hostHierUniqueName, levelUniqueName, authEntry.datasetName, keyMap, refPathIdToKeyRefId, attrIdToDimName, primaryAttrIdToLevelRef);
           if (resolved) {
-            // The engine requires a relationship's to.level key to have the same column
-            // count as its own join_columns. That holds when the enclosing level's key IS
-            // the join key (e.g. a single-attribute level joining on its own one column),
-            // but not when the level is keyed on something else entirely (e.g. a
-            // composite-keyed bridge level hosting several unrelated single-column FKs as
-            // secondary attributes) — there the containing level's key arity never matches
-            // any individual FK's. Give the join its own single-purpose level, keyed by the
-            // same columns the join itself uses, so the two arities always agree.
-            if (resolved.fromColumns.length !== keyColumns.length) {
-              const kaDef = attrDef.get(attrId);
-              const ownLevelName = truncateUniqueName(safeName(kaDef?.name ?? attrId));
-              if (!levelAttrMap.has(ownLevelName)) {
-                levelAttrMap.set(ownLevelName, {
-                  uniqueName: ownLevelName,
-                  label: kaDef?.caption ?? kaDef?.name ?? ownLevelName,
-                  dataset: resolved.fromDataset,
-                  keyColumns: resolved.fromColumns,
-                  nameColumn: resolved.fromColumns[resolved.fromColumns.length - 1],
-                });
-              }
-              resolved.toLevel = ownLevelName;
-            }
+            // Previously this block overwrote resolved.toLevel with a level created on the
+            // HOST side whenever the join's own column count didn't match the enclosing
+            // host level's key arity — built on the same incorrect assumption the
+            // resolveSnowflakeRelationship doc comment describes above (that to.level names
+            // a host-side level). Now that toLevel correctly names the TARGET dimension's
+            // own level (from primaryAttrIdToLevelRef, built from the target's own key
+            // definition), there's no host-side arity to reconcile it with — the target
+            // level's arity already agrees with fromColumns by construction, since both
+            // trace back to the same abstract key-ref.
             if (!metaSnowflakeRelationships.some((r) => r.uniqueName === resolved.uniqueName)) {
               metaSnowflakeRelationships.push(resolved);
             }
@@ -3984,11 +4208,22 @@ function buildDimensionYaml(
   }
 
   if (metaSnowflakeRelationships.length > 0) {
+    // Per the SML spec, a relationship's `type` is "snowflake" only when it connects two of
+    // the SAME dimension's own underlying datasets; connecting one dimension to a genuinely
+    // DIFFERENT dimension — which is all resolveSnowflakeRelationship() ever produces, since
+    // it explicitly rejects a target whose dimension equals the host's — is "embedded" (SML
+    // spec: "a secondary relationship... that connects a primary dimension to a secondary
+    // dimension"). Despite its name, this list never contains a same-dimension join.
     obj.relationships = metaSnowflakeRelationships.map((r) => ({
       unique_name: r.uniqueName,
-      from: { dataset: r.fromDataset, join_columns: r.fromColumns },
+      from: {
+        dataset: r.fromDataset,
+        join_columns: r.fromColumns,
+        hierarchy: r.fromHierarchy,
+        level: r.fromLevel,
+      },
       to: { dimension: r.toDimension, level: r.toLevel },
-      type: "snowflake",
+      type: "embedded",
     }));
   }
 
@@ -4151,7 +4386,11 @@ function parseCalcMember(cm: Record<string, unknown>): CalcMemberDef | undefined
     visible,
     formatString,
     namedFormat,
-    expression: unescapeHtml(exprRaw),
+    // Tabs replaced with spaces for the same reason dataset SQL text is (see unescapeHtml's
+    // doc comment): a leading/embedded tab forces js-yaml into an escaped double-quoted
+    // scalar instead of a readable `|-` block, and the literal `\n`/`\t` sequences in that
+    // quoted form have been seen surviving into the deployed MDX formula downstream.
+    expression: unescapeHtml(exprRaw).replace(/\t/g, "  "),
     mdxAggregateFunction,
     dimension,
   };
@@ -4261,7 +4500,7 @@ function buildRelevantDims(
       // own dimension could resolve to a name a *different* cube's same-named-but-distinct
       // dimension already claimed.
       const id = a(dim, "id");
-      const name = id ? dimIdToName.get(id) : a(dim, "name");
+      const name = id ? dimIdToName.get(id) : a(dim, "name")?.trim();
       if (name) cubeLevelDims.set(name, dim as Record<string, unknown>);
     }
   }
@@ -4566,8 +4805,15 @@ function buildCatalogYaml(
    * <data-set>'s <properties> — see the `dataset_properties` property in the SML reference. */
   datasetProperties?: Map<string, Record<string, boolean>>,
 ): string {
+  // Unlike every other generated object, the catalog's own unique_name used to be built
+  // straight from the raw schema name with no safeName()/truncateUniqueName() treatment at
+  // all — confirmed on real customer data: a schema name that lands at 64 characters once
+  // ".catalog" is appended (one over SML's 63-char limit) reaches the Design Center as a
+  // bare invalid-unique_name error, with nothing pointing back at this file as the cause.
+  const catalogSuffix = ".catalog";
+  const safeCatalogName = truncateUniqueName(safeName(catalogName), MAX_UNIQUE_NAME_LENGTH - catalogSuffix.length);
   const obj: Record<string, unknown> = {
-    unique_name: `${catalogName}.catalog`,
+    unique_name: `${safeCatalogName}${catalogSuffix}`,
     object_type: "catalog",
     label: catalogName,
     version: 1.5,
@@ -4829,13 +5075,16 @@ function buildReadme(
   omissions: OmissionRecord[],
   unboundByCube: CubeBindingRecord[] = [],
   truncatedNames: TruncatedNameRecord[] = [],
+  renamedObjects: RenamedObjectRecord[] = [],
 ): string {
   const date = new Date().toISOString().split("T")[0];
   const measures      = metrics.filter((m) => m.metricType === "measure");
   const calcMeasures  = metrics.filter((m) => m.metricType === "calculated_measure");
   const calcMembers   = metrics.filter((m) => m.metricType === "calculated_member");
   const structural    = omissions.filter((o) => o.category === "Structural");
-  const itemLevel     = omissions.filter((o) => o.category !== "Structural");
+  const itemLevelAll  = omissions.filter((o) => o.category !== "Structural");
+  const itemLevel     = itemLevelAll.filter((o) => !o.included);
+  const itemLevelFlagged = itemLevelAll.filter((o) => o.included);
 
   const lines: string[] = [];
 
@@ -4869,7 +5118,9 @@ function buildReadme(
   if (unboundByCube.length > 0)   lines.push("  - [Unbound Datasets](#unbound-datasets)");
   if (structural.length > 0)      lines.push("  - [Structural Omissions](#structural-omissions)");
   if (itemLevel.length > 0)       lines.push("  - [Item-Level Omissions](#item-level-omissions)");
+  if (itemLevelFlagged.length > 0) lines.push("  - [Flagged for Review (Included in Output)](#flagged-for-review-included-in-output)");
   if (truncatedNames.length > 0)  lines.push("  - [Truncated Identifiers](#truncated-identifiers)");
+  if (renamedObjects.length > 0)  lines.push("  - [Renamed Objects (Name Collisions)](#renamed-objects-name-collisions)");
   lines.push("", "---", "");
 
   // ── Summary ──
@@ -4886,8 +5137,10 @@ function buildReadme(
   lines.push(`| Models | ${models.length} |`);
   const aggregateTotal = models.reduce((sum, m) => sum + m.aggregateCount, 0);
   if (aggregateTotal > 0) lines.push(`| User Defined Aggregates | ${aggregateTotal} |`);
-  lines.push(`| Omissions | ${omissions.length} |`);
+  lines.push(`| Omissions (excluded from output) | ${structural.length + itemLevel.length} |`);
+  if (itemLevelFlagged.length > 0) lines.push(`| Flagged for Review (included in output) | ${itemLevelFlagged.length} |`);
   if (truncatedNames.length > 0) lines.push(`| Truncated Identifiers | ${truncatedNames.length} |`);
+  if (renamedObjects.length > 0) lines.push(`| ⚠ Renamed Objects (Name Collisions) | ${renamedObjects.length} |`);
   lines.push("", "---", "");
 
   // ── Successful Conversions ──
@@ -4991,7 +5244,7 @@ function buildReadme(
   // ── Omissions ──
   lines.push("## Omissions and Recommendations", "");
 
-  if (omissions.length === 0 && unboundByCube.length === 0 && truncatedNames.length === 0) {
+  if (omissions.length === 0 && unboundByCube.length === 0 && truncatedNames.length === 0 && renamedObjects.length === 0) {
     lines.push("✅ No omissions detected.", "");
     lines.push("---");
     return lines.join("\n");
@@ -5027,9 +5280,25 @@ function buildReadme(
 
   if (itemLevel.length > 0) {
     lines.push("### Item-Level Omissions", "");
+    lines.push("**These items were excluded from the generated output entirely** — nothing for them was written to any SML file.", "");
     lines.push("| Category | Item | Reason | Recommendation |");
     lines.push("|----------|------|--------|----------------|");
     for (const o of itemLevel) {
+      lines.push(`| ${o.category} | \`${o.item}\` | ${o.reason} | ${o.recommendation} |`);
+    }
+    lines.push("");
+  }
+
+  if (itemLevelFlagged.length > 0) {
+    lines.push("### Flagged for Review (Included in Output)", "");
+    lines.push(
+      "**These items ARE present in the generated output** — they converted successfully, " +
+      "just without some optimization or enhancement this converter couldn't safely apply " +
+      "automatically. Nothing here needs fixing before the output is usable; review these " +
+      "only if you want the specific enhancement each one describes.", "");
+    lines.push("| Category | Item | Reason | Recommendation |");
+    lines.push("|----------|------|--------|----------------|");
+    for (const o of itemLevelFlagged) {
       lines.push(`| ${o.category} | \`${o.item}\` | ${o.reason} | ${o.recommendation} |`);
     }
     lines.push("");
@@ -5046,6 +5315,37 @@ function buildReadme(
     lines.push("|----------|----------------|------------------------|");
     for (const t of truncatedNames) {
       lines.push(`| ${t.category} | \`${t.original}\` | \`${t.truncated}\` |`);
+    }
+    lines.push("");
+  }
+
+  if (renamedObjects.length > 0) {
+    // A renamed object can turn out to never reach the deployed model at all — e.g. the
+    // losing side of a dimension collision is frequently also unreferenced by any cube, so
+    // it's separately excluded as an Item-Level Omission further down. Without this
+    // cross-reference, that fact is only discoverable by noticing the same unique_name in
+    // two unrelated tables; flagging it here means a renamed object that never actually
+    // shipped — and therefore can't be the thing an existing BI report or dashboard broke
+    // on — doesn't have to be chased down by hand. Only items actually excluded from output
+    // count here — an item.included === true row (see Flagged for Review above) did ship,
+    // so it can't be the explanation for a renamed object never reaching the deployed model.
+    const omittedItemNames = new Set(itemLevel.map((o) => o.item).concat(structural.map((o) => o.item)));
+    lines.push("### Renamed Objects (Name Collisions)", "");
+    lines.push(
+      "The following objects share a name with a different object elsewhere in the schema " +
+      "(or had a leading/trailing space trimmed from their name) and were given a distinct " +
+      "`unique_name` so neither definition is silently lost or merged with the other. " +
+      "**If this model was previously deployed under the original name, any BI tool report " +
+      "or dashboard that references the original name as its query name will need updating " +
+      "to the new one** before or after redeploying this conversion.", "");
+    lines.push("| Category | Original Name | Emitted `unique_name` | Reason |");
+    lines.push("|----------|----------------|------------------------|--------|");
+    for (const r of renamedObjects) {
+      const stillShipped = !omittedItemNames.has(r.renamed);
+      const reason = stillShipped
+        ? r.reason
+        : `${r.reason} **This renamed object was itself excluded from output as unused — see Item-Level Omissions — so no BI tool report or dashboard could be referencing it under either name.**`;
+      lines.push(`| ${r.category} | \`${r.original}\` | \`${r.renamed}\` | ${reason} |`);
     }
     lines.push("");
   }

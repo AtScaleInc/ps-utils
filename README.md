@@ -9,7 +9,6 @@ CLI tool for extracting AtScale models, generating SML semantic models, and gene
 - graphql output not going to output
 - web interface better + REST
 - tableau, mstr conversion
-  - find Hive dialect in a workbook
 - Apply style to SML
 - Add kubectl management commands; for example reading log files, updating passwords
 - Calculation groups as shared objects
@@ -43,6 +42,7 @@ flowchart LR
     SSASMD["SSAS Multidimensional XMLA"] --> O["generate-sml-from-ssas-multidimensional"] --> SML
     XML --> L["generate-report-from-xml"] --> RPT["Report (.md)"]
     SML --> M["generate-report-from-sml"] --> RPT
+    SML --> P["generate-dc-cube-from-sml"] --> DCC["Data Catalog Cube (SML)"]
     SML2A["SML Dir A"] --> H["generate-shared-model-plan"] --> PLAN["RECOMMENDATION.md + option-N.yml"]
     SML2B["SML Dir B"] --> H
     PLAN --> I["apply-shared-model-plan-option"] --> SHARED["shared/dimensions, datasets, models"]
@@ -52,6 +52,7 @@ flowchart LR
     SML --> K["generate-sml-docs"] --> DOCS["README.md (docs)"]
     SML --> CL["clean-unused-sml-objects"] --> SML
     PBIX["Power BI .pbix"] --> P["analyze-powerbi-dax-gaps"] --> GAP["Gap report (.md, .json, .csv)"]
+    TWB["Tableau .twb/.twbx/.tds/.tdsx"] --> TG["analyze-tableau-hive-gaps"] --> TGAP["Gap report (.md, .json, .csv)"]
     DB --> Q["echo-connection-metadata"] --> META["Schema metadata (JSON, stdout)"]
 ```
 
@@ -171,9 +172,11 @@ flowchart LR
     - [`generate-sml-from-bundle`](#generate-sml-from-bundle)
     - [`generate-sml-from-tabular`](#generate-sml-from-tabular)
     - [`analyze-powerbi-dax-gaps`](#analyze-powerbi-dax-gaps)
+    - [`analyze-tableau-hive-gaps`](#analyze-tableau-hive-gaps)
     - [`generate-sml-from-ssas-multidimensional`](#generate-sml-from-ssas-multidimensional)
     - [`generate-report-from-xml`](#generate-report-from-xml)
     - [`generate-report-from-sml`](#generate-report-from-sml)
+    - [`generate-dc-cube-from-sml`](#generate-dc-cube-from-sml)
     - [`generate-shared-model-plan`](#generate-shared-model-plan)
     - [`apply-shared-model-plan-option`](#apply-shared-model-plan-option)
     - [`apply-style-to-sml`](#apply-style-to-sml)
@@ -838,6 +841,44 @@ The report also lists **caveats** — measures that pass the whitelist but hit a
 - **Live connection** reports (pointing at SSAS or AtScale) have no embedded model. Their report-scoped measures sit in `Report/Layout` in plain text, and those are exactly what this operation analyses.
 - **Import / composite** reports carry a `DataModel` part, which is an XPress9-compressed Analysis Services backup and cannot be read without Microsoft's tooling. The operation says so rather than pretending to parse it, and analyses only the report-scoped measures. For the model side, extract it with `pbi-tools` and run `generate-sml-from-tabular` on the result.
 
+### `analyze-tableau-hive-gaps`
+
+[↑ Table of Contents](#table-of-contents)
+
+Find the Tableau workbooks and data sources affected by the installer → container migration, where AtScale's Hive thrift endpoint (port `11111`) is replaced by PGWire (port `15432`). No connection is required — everything is read from the files, so download the workbooks and published data sources from Tableau Server first (see [MIGRATE.md](docs/workflows/MIGRATE.md#tableau-hive-thrift--pgwire-migration)).
+
+```bash
+atscale-utils analyze-tableau-hive-gaps \
+  --tableau-path ./tableau-export \
+  --output-dir ./tableau-gap-report \
+  --atscale-host atscale.example.com
+```
+
+| Parameter | Required | Description |
+| --- | --- | --- |
+| `--tableau-path` | Yes | A `.twb`, `.twbx`, `.tds` or `.tdsx` file, or a directory scanned recursively for them |
+| `--output-dir` | Yes | Directory for the gap report |
+| `--atscale-host` | No | Only count connections whose server contains this text. Use it when the site also has non-AtScale Hive, Impala or Spark sources, which share Tableau's `hadoophive` / `spark` connection classes |
+| `--legacy-port` | No | Legacy Hive thrift port (default `11111`) |
+| `--pgwire-port` | No | PGWire port, to recognise files already migrated (default `15432`) |
+
+Writes `TABLEAU_GAP_REPORT.md` (for people), `TABLEAU_GAP_REPORT.json`, `TABLEAU_GAP_FILES.csv` (one row per file — the list of problematic workbooks) and `TABLEAU_GAP_FINDINGS.csv` (one row per item to fix).
+
+A data source is on the legacy endpoint when it uses a Hive / Spark SQL connection class or the legacy port. A workbook that connects through a published data source inherits that source's status when the `.tds`/`.tdsx` is in the same scan; otherwise it is listed as unresolved, with the source names to download.
+
+For each affected file the report lists:
+
+| Finding | Why it matters |
+| --- | --- |
+| `RAWSQL_*` field | Its SQL string is sent to AtScale verbatim. The string arguments — not the surrounding Tableau formula — are checked for HiveQL (`DATE_FORMAT`, `NVL`, `DATEDIFF`, backtick identifiers, `<=>` …) and a PostgreSQL rewrite is suggested |
+| Custom SQL / Initial SQL | Sent verbatim; checked the same way |
+| Depends on a RAWSQL field | e.g. a `FIXED` LOD over a RAWSQL field — breaks with it |
+| Driver-translated date function | `DATEPART`, `DATEDIFF`, `DATETRUNC` … are translated by the new driver; compare results in UAT |
+
+Each finding is mapped to the worksheets and dashboards that use it, and each file gets the validation priority from MIGRATE.md §4.4: 1 = verbatim SQL, 2 = live connection, 3 = extract-based, 4 = no calculated fields.
+
+A HiveQL construct does not always break. Each one is labelled with its behaviour on AtScale's PGWire endpoint, as verified in testing (see [MIGRATE.md](docs/workflows/MIGRATE.md#verified-pgwire-behaviour)): `rejected` (breaks at cutover — `nvl`, backtick identifiers, and `TRIM`, which is standard SQL but rejected by PGWire), `passthrough` (sent to the warehouse on both endpoints, so the migration does not change it — `date_format`), `accepted` (`<=>`) or `unverified`. `TABLEAU_GAP_FILES.csv` counts `may_break` (everything not accepted) and `verified_breaking` (rejected) per file.
+
 ### `generate-sml-from-ssas-multidimensional`
 
 [↑ Table of Contents](#table-of-contents)
@@ -927,6 +968,8 @@ Mirrors `generate-report-from-xml`'s report shape and read-only intent — nothi
 - **Metrics** — the metrics library: every metric defined, whether or not a model currently references it
 - **Calculations** — the calculations library: every calculated-metric formula defined, whether or not a model currently references it
 - **Security** — any `row_security`/`dimension_security` definitions found
+- **Model Mapping** — per model: its metrics (aggregation, fact dataset and table, source column, format, folder), the fact-to-dimension relationships with join levels and key columns, every dimension attribute it can be sliced by (hierarchy, level, Level / Join Level / Secondary, dataset, key and name columns), and a metric × dimension coverage count
+- **Issues and Recommendations** — structural checks with severity, impact and a recommended fix: references to missing metrics, dimensions or datasets (error); snowflake levels no relationship joins to the fact's join level, secondary attributes that repeat their level's key column, labels shared by two attributes, and sums over price/rate columns (warning); dimensions no model uses (info). The same tables are written as SQL/CSV by [`generate-dc-cube-from-sml`](#generate-dc-cube-from-sml)
 
 ```bash
 ./atscale-utils generate-report-from-sml \
@@ -945,6 +988,52 @@ Omit `--output-file` to print the report to stdout:
 | `--sml-dir` | Yes | | Path to the SML directory to report on |
 | `--output-file` | No | stdout | Output Markdown file path |
 | `--title` | No | catalog label / `unique_name` | H1 title for the report |
+
+---
+
+### `generate-dc-cube-from-sml`
+
+[↑ Table of Contents](#table-of-contents)
+
+Reads an SML directory and generates a **Data Catalog Cube**: a small AtScale model whose rows are every model / metric / fact join / dimension / attribute path in the directory. Deployed with the catalog, it lets BI users browse which metrics can be sliced by which attributes, and through which fact join keys, from Tableau, Excel or Power BI. Run it as the next step after `generate-report-from-sml`; it also writes the report's model mapping tables as SQL, CSV and SML datasets.
+
+Writes into `--output-dir` (default: `--sml-dir`, so the cube deploys with the catalog it describes):
+
+| File | Contents |
+|---|---|
+| `datasets/data_catalog_relationships.yml` | The catalog rows, as an inline `VALUES` query (no table needed) or a physical table with `--dataset-table` |
+| `dimensions/dc_model.yml`, `dc_measure.yml`, `dc_fact.yml`, `dc_dimension.yml` | Degenerate dimensions: Model; Measure (+ Aggregation, Measure Source Column); Fact Dataset → Fact Join Key (+ Relationship); Dimension → Attribute (+ Dimension Dataset, Attribute Type, Attribute Key Column) |
+| `metrics/m_dc_*.yml` | Relationship Paths, Measure Count, Dimension Count, Fact Dataset Count, Model Count (count distinct) |
+| `models/data_catalog_cube.yml` | The Data Catalog Cube model |
+| `data_catalog/data_catalog_relationships.csv` | The same rows as CSV, for loading a physical table |
+| `datasets/model_metrics.yml`, `model_relationships.yml`, `model_dimension_attributes.yml`, `model_metric_coverage.yml`, `model_issues.yml` | The model mapping tables (the same ones `generate-report-from-sml` renders) as inline-`VALUES` query datasets; skip with `--include-mapping-datasets false` |
+| `data_catalog/mapping/model_*.csv` | The mapping tables as CSV |
+| `data_catalog/data_catalog.sql` | `DROP` / `CREATE` / `INSERT` for the catalog table and the five mapping tables, schema-qualified with the connection's schema |
+
+A metric reaches a dimension through a relationship whose `from.dataset` is the metric's own dataset; each dimension contributes its hierarchy levels (the relationship's `to.level` is marked **Join Level**) and their secondary attributes. Calculations have no dataset and are not catalogued. Missing metrics, dimensions or level attributes are logged as warnings and skipped, so a half-finished model never blocks the refresh. The cube's own model is excluded, so re-running is idempotent and produces byte-identical output for unchanged SML.
+
+```bash
+./atscale-utils generate-report-from-sml \
+  --sml-dir "./sml" \
+  --output-file "./sml-report.md"
+
+./atscale-utils generate-dc-cube-from-sml \
+  --sml-dir "./sml"
+```
+
+| Parameter | Required | Default | Description |
+|---|---|---|---|
+| `--sml-dir` | Yes | | Path to the SML directory to catalog |
+| `--output-dir` | No | `--sml-dir` | Directory the cube's SML files are written into |
+| `--connection-id` | No | first catalogued fact dataset's connection | SML connection `unique_name` for the catalog dataset |
+| `--dataset-table` | No | | Physical table for the catalog dataset (load it from the CSV). Omit to embed the rows as an inline `VALUES` query |
+| `--schema` | No | the connection's `schema` | Schema the SQL script creates its tables in |
+| `--include-mapping-datasets` | No | `true` | Also write the five mapping tables as SML query datasets |
+| `--csv-output-file` | No | `data_catalog/data_catalog_relationships.csv` | Catalog rows as CSV; relative paths are written inside `--output-dir` |
+| `--mapping-output-dir` | No | `data_catalog/mapping` | Directory for the mapping tables as CSV, one file per table |
+| `--sql-output-file` | No | `data_catalog/data_catalog.sql` | SQL script that creates and loads all six tables |
+
+**Note:** the inline query uses `SELECT * FROM (VALUES …) AS t (…)`, which PostgreSQL, Snowflake, Databricks and SQL Server accept; for warehouses that don't (e.g. BigQuery), load the CSV and pass `--dataset-table`.
 
 ---
 
@@ -3098,8 +3187,8 @@ Connects via the `@google-cloud/bigquery` client. Authentication uses a service 
 | Field | Required | Default | Description |
 |---|---|---|---|
 | `dialect` | Yes | | `bigquery` |
-| `project_id` | Yes | | GCP project ID |
-| `dataset` | Yes | | Default BigQuery dataset (equivalent to schema) |
+| `project_id` | Yes | | GCP project ID (`project` and `projectId` are also accepted) |
+| `schema` | Yes | | Default BigQuery dataset. Read by `generate-sml-from-connection`, `execute-sql-on-connection` and the other connection operations. `generate-data-from-data-shape-to-connection` also accepts `dataset` as an alias |
 | `location` | No | `US` | Dataset location (e.g. `US`, `EU`, `us-central1`) |
 | `bigquery_user` | No | | Key from `users` section. Omit to use Application Default Credentials |
 
@@ -3117,7 +3206,7 @@ connections:
     sql:
       dialect: bigquery
       project_id: my-gcp-project-123
-      dataset: analytics
+      schema: analytics
       location: US
       bigquery_user: bigquery_sa
 ```
@@ -3130,7 +3219,7 @@ connections:
     sql:
       dialect: bigquery
       project_id: my-gcp-project-123
-      dataset: analytics
+      schema: analytics
 ```
 
 ---
