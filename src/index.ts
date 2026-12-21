@@ -287,6 +287,29 @@ export async function analyzePowerBIDaxGaps(p: AnalyzePowerBIDaxGapsParams, o: L
   } finally { cleanup(); }
 }
 
+export type AnalyzeTableauHiveGapsParams = {
+  /** A .twb/.twbx/.tds/.tdsx file, or a directory of them. */
+  tableauPath: DirInput;
+  outputDir: DirOutput;
+  atscaleHost?: string;
+  legacyPort?: string;
+  pgwirePort?: string;
+};
+
+export async function analyzeTableauHiveGaps(p: AnalyzeTableauHiveGapsParams, o: LibraryOptions = {}) {
+  const { params, flush, cleanup } = await resolveIO(p as Record<string, unknown>, {
+    inputDirs: ["tableauPath"],
+    outputDirs: ["outputDir"],
+  });
+  try {
+    await run("analyze-tableau-hive-gaps", Object.assign({
+      "legacy-port": "11111",
+      "pgwire-port": "15432",
+    }, cc2kebab(params)), o);
+    await flush();
+  } finally { cleanup(); }
+}
+
 export type GenerateSMLFromSsasMultidimensionalParams = {
   xmlaFile: FileInput;
   outputDir: DirOutput;
@@ -340,6 +363,27 @@ export async function generateReportFromSML(p: GenerateReportFromSMLParams, o: L
     await run("generate-report-from-sml", cc2kebab(params), o);
     await flush();
   } finally { cleanup(); }
+}
+
+export type GenerateDCCubeFromSMLParams = {
+  smlDir:                   string;
+  outputDir?:               string;   // default: smlDir (the cube deploys with the catalog it describes)
+  connectionId?:            string;   // default: connection of the first catalogued fact dataset
+  schema?:                  string;   // default: the connection's schema (for the SQL load script)
+  datasetTable?:            string;   // default: none (rows embedded as an inline VALUES query)
+  includeMappingDatasets?:  boolean;  // default: true
+  csvOutputFile?:           string;   // default: "data_catalog/data_catalog_relationships.csv"
+  mappingOutputDir?:        string;   // default: "data_catalog/mapping"
+  sqlOutputFile?:           string;   // default: "data_catalog/data_catalog.sql"
+};
+
+export async function generateDCCubeFromSML(p: GenerateDCCubeFromSMLParams, o: LibraryOptions = {}) {
+  await run("generate-dc-cube-from-sml", Object.assign({
+    "include-mapping-datasets": true,
+    "csv-output-file": "data_catalog/data_catalog_relationships.csv",
+    "mapping-output-dir": "data_catalog/mapping",
+    "sql-output-file": "data_catalog/data_catalog.sql",
+  }, cc2kebab(p as Record<string, unknown>)), o);
 }
 
 export type GenerateSharedModelPlanParams = {
