@@ -47,10 +47,15 @@ inputs:
         generate-sml-from-xml
         generate-sml-from-tabular
         analyze-powerbi-dax-gaps
+        rebind-powerbi-to-atscale
+        rebind-excel-to-atscale
+        rebind-tableau-to-atscale
+        rebind-reports-to-atscale
         analyze-tableau-hive-gaps
         generate-sml-from-ssas-multidimensional
         generate-report-from-xml
         generate-report-from-sml
+        generate-reports-from-sml
         generate-dc-cube-from-sml
         generate-shared-model-plan
         apply-shared-model-plan-option
@@ -98,7 +103,8 @@ inputs:
   catalog:
     description: >
       AtScale catalog name to restrict the DSO count to. Omit to count all catalogs.
-      Used by: get-dso-count.
+      For rebind-powerbi-to-atscale: Initial Catalog for the report (default: the catalog's unique_name).
+      Used by: get-dso-count, rebind-powerbi-to-atscale.
     required: false
 
   # ── extract-model-from-sml / generate-sml-from-connection / generate-sml-from-ddl / atscale-list-model-errors
@@ -291,11 +297,96 @@ inputs:
       Used by: generate-sml-from-tabular.
     required: false
 
-  # ── analyze-powerbi-dax-gaps ─────────────────────────────────────────────
+  # ── analyze-powerbi-dax-gaps / rebind-powerbi-to-atscale ─────────────────
   pbix-file:
     description: >
-      Path to the Power BI .pbix file to analyse.
-      Used by: analyze-powerbi-dax-gaps.
+      Path to the Power BI .pbix file to analyse or rebind.
+      Used by: analyze-powerbi-dax-gaps, rebind-powerbi-to-atscale.
+    required: false
+
+  # ── rebind-*-to-atscale ──────────────────────────────────────────────────
+  excel-file:
+    description: >
+      Path to the Excel workbook (.xlsx / .xlsm) connected to SSAS to rebind.
+      Used by: rebind-excel-to-atscale.
+    required: false
+  tableau-file:
+    description: >
+      Path to the Tableau workbook (.twb / .twbx) with SSAS data sources to rebind.
+      Used by: rebind-tableau-to-atscale.
+    required: false
+  reports:
+    description: >
+      Reports to rebind: a folder (its .pbix, .xlsx, .xlsm, .twb and .twbx files),
+      a file, or a comma-separated list.
+      Used by: rebind-reports-to-atscale.
+    required: false
+  xmla-server:
+    description: >
+      AtScale XMLA endpoint written as the reports' Data Source; omit to keep
+      each report's connection.
+      Used by: rebind-powerbi-to-atscale, rebind-excel-to-atscale,
+               rebind-tableau-to-atscale, rebind-reports-to-atscale.
+    required: false
+  cube:
+    description: >
+      Cube for the reports' connection (default: the model's unique_name).
+      Used by: rebind-powerbi-to-atscale, rebind-excel-to-atscale,
+               rebind-tableau-to-atscale, rebind-reports-to-atscale.
+    required: false
+  level-binding:
+    description: >
+      How Power BI shows level attributes: hierarchy (default) or column.
+      Used by: rebind-powerbi-to-atscale.
+    required: false
+    default: "hierarchy"
+  mdx-name-source:
+    description: >
+      SML name written into Excel / Tableau MDX names: unique_name (default) or label.
+      Used by: rebind-excel-to-atscale, rebind-tableau-to-atscale (as --name-source),
+               rebind-reports-to-atscale.
+    required: false
+    default: "unique_name"
+  powerbi-connection-type:
+    description: >
+      Power BI connection type: analysisServicesDatabaseLive or atScaleDatabaseLive.
+      Used by: rebind-powerbi-to-atscale.
+    required: false
+    default: "analysisServicesDatabaseLive"
+  source-model-file:
+    description: >
+      SSAS Tabular model definition(s) the reports were built on (.bim or TMSL
+      export): a file, a comma-separated list or a folder.
+      Used by: rebind-powerbi-to-atscale, rebind-excel-to-atscale,
+               rebind-tableau-to-atscale, rebind-reports-to-atscale.
+    required: false
+  override-file:
+    description: >
+      Field mapping CSV (or override-template.csv) with the target columns filled in by hand.
+      Used by: rebind-powerbi-to-atscale, rebind-excel-to-atscale,
+               rebind-tableau-to-atscale, rebind-reports-to-atscale.
+    required: false
+  measure-entity:
+    description: >
+      Entity holding every AtScale measure in Power BI.
+      Used by: rebind-powerbi-to-atscale.
+    required: false
+    default: "CubeMeasures"
+  name-source:
+    description: >
+      SML name Power BI shows: label or unique_name.
+      Used by: rebind-powerbi-to-atscale, rebind-reports-to-atscale (as --powerbi-name-source).
+    required: false
+    default: "label"
+  mapping-output-file:
+    description: >
+      Field mapping CSV to write.
+      Used by: rebind-powerbi-to-atscale, rebind-excel-to-atscale, rebind-tableau-to-atscale.
+    required: false
+  report-output-file:
+    description: >
+      Before-vs-after Markdown report to write.
+      Used by: rebind-powerbi-to-atscale, rebind-excel-to-atscale, rebind-tableau-to-atscale.
     required: false
 
   # ── analyze-tableau-hive-gaps ────────────────────────────────────────────
@@ -390,6 +481,7 @@ inputs:
     description: >
       Output file path.
       For generate-namespace-from-model: namespace YAML output (omit to print to stdout).
+      For rebind-powerbi-to-atscale: the rebound .pbix (default: "<name> (AtScale).pbix" beside the input).
       For generate-metrics-from-model: suggestions output (omit to print to stdout).
       For extract-ddl-from-connection: DDL output (omit to print to stdout).
       For generate-atscale-install-yaml: path for the generated values.yaml (default: values.yaml).
@@ -451,6 +543,12 @@ inputs:
     description: "Target Tableau version — 2024 or 2025 (default: 2025)."
     required: false
     default: "2025"
+  tools:
+    description: >
+      Comma list of report tools to generate: excel, powerbi, tableau (default: all three).
+      Used by: generate-reports-from-sml.
+    required: false
+    default: "excel,powerbi,tableau"
   target-file:
     description: >
       Output path for the generated Tableau or Excel workbook, or for the notebook
@@ -1127,6 +1225,7 @@ runs:
          inputs.operation == 'generate-tableau-from-namespace' ||
          inputs.operation == 'generate-excel-from-namespace' ||
          inputs.operation == 'generate-powerbi-from-namespace' ||
+         inputs.operation == 'generate-reports-from-sml' ||
          inputs.operation == 'generate-notebook-from-connection' ||
          inputs.operation == 'execute-sql-on-connection' ||
          inputs.operation == 'echo-connection-metadata' ||
@@ -1299,6 +1398,96 @@ runs:
           --pbix-file  "${{ inputs.pbix-file }}" \
           --output-dir "${{ inputs.output-dir }}" \
           --verbose true
+      shell: bash
+
+    # ── rebind-powerbi-to-atscale ─────────────────────────────────────────────
+    - name: Rebind Power BI report to AtScale
+      if: inputs.operation == 'rebind-powerbi-to-atscale'
+      run: |
+        ARGS=(
+          --pbix-file               "${{ inputs.pbix-file }}"
+          --sml-dir                 "${{ inputs.sml-dir }}"
+          --powerbi-connection-type "${{ inputs.powerbi-connection-type }}"
+          --measure-entity          "${{ inputs.measure-entity }}"
+          --name-source             "${{ inputs.name-source }}"
+          --level-binding           "${{ inputs.level-binding }}"
+          --verbose true
+        )
+        [[ -n "${{ inputs.xmla-server }}"         ]] && ARGS+=(--xmla-server         "${{ inputs.xmla-server }}")
+        [[ -n "${{ inputs.model-name }}"          ]] && ARGS+=(--model-name          "${{ inputs.model-name }}")
+        [[ -n "${{ inputs.catalog }}"             ]] && ARGS+=(--catalog             "${{ inputs.catalog }}")
+        [[ -n "${{ inputs.cube }}"                ]] && ARGS+=(--cube                "${{ inputs.cube }}")
+        [[ -n "${{ inputs.source-model-file }}"   ]] && ARGS+=(--source-model-file   "${{ inputs.source-model-file }}")
+        [[ -n "${{ inputs.override-file }}"       ]] && ARGS+=(--override-file       "${{ inputs.override-file }}")
+        [[ -n "${{ inputs.output-file }}"         ]] && ARGS+=(--output-file         "${{ inputs.output-file }}")
+        [[ -n "${{ inputs.mapping-output-file }}" ]] && ARGS+=(--mapping-output-file "${{ inputs.mapping-output-file }}")
+        [[ -n "${{ inputs.report-output-file }}"  ]] && ARGS+=(--report-output-file  "${{ inputs.report-output-file }}")
+        node "${{ github.action_path }}/dist/cli.js" rebind-powerbi-to-atscale "${ARGS[@]}"
+      shell: bash
+
+    # ── rebind-excel-to-atscale ───────────────────────────────────────────────
+    - name: Rebind Excel workbook to AtScale
+      if: inputs.operation == 'rebind-excel-to-atscale'
+      run: |
+        ARGS=(
+          --excel-file  "${{ inputs.excel-file }}"
+          --sml-dir     "${{ inputs.sml-dir }}"
+          --name-source "${{ inputs.mdx-name-source }}"
+          --verbose true
+        )
+        [[ -n "${{ inputs.xmla-server }}"       ]] && ARGS+=(--xmla-server       "${{ inputs.xmla-server }}")
+        [[ -n "${{ inputs.model-name }}"        ]] && ARGS+=(--model-name        "${{ inputs.model-name }}")
+        [[ -n "${{ inputs.catalog }}"           ]] && ARGS+=(--catalog           "${{ inputs.catalog }}")
+        [[ -n "${{ inputs.cube }}"              ]] && ARGS+=(--cube              "${{ inputs.cube }}")
+        [[ -n "${{ inputs.source-model-file }}" ]] && ARGS+=(--source-model-file "${{ inputs.source-model-file }}")
+        [[ -n "${{ inputs.override-file }}"     ]] && ARGS+=(--override-file     "${{ inputs.override-file }}")
+        [[ -n "${{ inputs.output-file }}"         ]] && ARGS+=(--output-file         "${{ inputs.output-file }}")
+        [[ -n "${{ inputs.mapping-output-file }}" ]] && ARGS+=(--mapping-output-file "${{ inputs.mapping-output-file }}")
+        [[ -n "${{ inputs.report-output-file }}"  ]] && ARGS+=(--report-output-file  "${{ inputs.report-output-file }}")
+        node "${{ github.action_path }}/dist/cli.js" rebind-excel-to-atscale "${ARGS[@]}"
+      shell: bash
+
+    # ── rebind-tableau-to-atscale ─────────────────────────────────────────────
+    - name: Rebind Tableau workbook to AtScale
+      if: inputs.operation == 'rebind-tableau-to-atscale'
+      run: |
+        ARGS=(
+          --tableau-file "${{ inputs.tableau-file }}"
+          --sml-dir      "${{ inputs.sml-dir }}"
+          --name-source  "${{ inputs.mdx-name-source }}"
+          --verbose true
+        )
+        [[ -n "${{ inputs.xmla-server }}"       ]] && ARGS+=(--xmla-server       "${{ inputs.xmla-server }}")
+        [[ -n "${{ inputs.model-name }}"        ]] && ARGS+=(--model-name        "${{ inputs.model-name }}")
+        [[ -n "${{ inputs.catalog }}"           ]] && ARGS+=(--catalog           "${{ inputs.catalog }}")
+        [[ -n "${{ inputs.cube }}"              ]] && ARGS+=(--cube              "${{ inputs.cube }}")
+        [[ -n "${{ inputs.source-model-file }}" ]] && ARGS+=(--source-model-file "${{ inputs.source-model-file }}")
+        [[ -n "${{ inputs.override-file }}"     ]] && ARGS+=(--override-file     "${{ inputs.override-file }}")
+        [[ -n "${{ inputs.output-file }}"         ]] && ARGS+=(--output-file         "${{ inputs.output-file }}")
+        [[ -n "${{ inputs.mapping-output-file }}" ]] && ARGS+=(--mapping-output-file "${{ inputs.mapping-output-file }}")
+        [[ -n "${{ inputs.report-output-file }}"  ]] && ARGS+=(--report-output-file  "${{ inputs.report-output-file }}")
+        node "${{ github.action_path }}/dist/cli.js" rebind-tableau-to-atscale "${ARGS[@]}"
+      shell: bash
+
+    # ── rebind-reports-to-atscale ─────────────────────────────────────────────
+    - name: Rebind a folder of reports to AtScale
+      if: inputs.operation == 'rebind-reports-to-atscale'
+      run: |
+        ARGS=(
+          --reports             "${{ inputs.reports }}"
+          --sml-dir             "${{ inputs.sml-dir }}"
+          --powerbi-name-source "${{ inputs.name-source }}"
+          --mdx-name-source     "${{ inputs.mdx-name-source }}"
+          --verbose true
+        )
+        [[ -n "${{ inputs.xmla-server }}"       ]] && ARGS+=(--xmla-server       "${{ inputs.xmla-server }}")
+        [[ -n "${{ inputs.model-name }}"        ]] && ARGS+=(--model-name        "${{ inputs.model-name }}")
+        [[ -n "${{ inputs.catalog }}"           ]] && ARGS+=(--catalog           "${{ inputs.catalog }}")
+        [[ -n "${{ inputs.cube }}"              ]] && ARGS+=(--cube              "${{ inputs.cube }}")
+        [[ -n "${{ inputs.source-model-file }}" ]] && ARGS+=(--source-model-file "${{ inputs.source-model-file }}")
+        [[ -n "${{ inputs.override-file }}"     ]] && ARGS+=(--override-file     "${{ inputs.override-file }}")
+        [[ -n "${{ inputs.output-dir }}"        ]] && ARGS+=(--output-dir        "${{ inputs.output-dir }}")
+        node "${{ github.action_path }}/dist/cli.js" rebind-reports-to-atscale "${ARGS[@]}"
       shell: bash
 
     # ── analyze-tableau-hive-gaps ─────────────────────────────────────────────
@@ -1526,6 +1715,25 @@ runs:
         )
         [[ -n "${{ inputs.aliases-file }}" ]] && ARGS+=(--aliases-file "${{ inputs.aliases-file }}")
         node "${{ github.action_path }}/dist/cli.js" generate-powerbi-from-namespace "${ARGS[@]}"
+      shell: bash
+
+    # ── generate-reports-from-sml ─────────────────────────────────────────────
+    - name: Generate Excel, Power BI and Tableau reports from SML
+      if: inputs.operation == 'generate-reports-from-sml'
+      run: |
+        ARGS=(
+          --sml-dir         "${{ inputs.sml-dir }}"
+          --tools           "${{ inputs.tools }}"
+          --tableau-version "${{ inputs.tableau-version }}"
+          --max-suggestions "${{ inputs.max-suggestions }}"
+          --min-score       "${{ inputs.min-score }}"
+          --verbose true
+        )
+        [[ -n "${{ inputs.model-name }}"      ]] && ARGS+=(--model-name      "${{ inputs.model-name }}")
+        [[ -n "${{ inputs.output-dir }}"      ]] && ARGS+=(--output-dir      "${{ inputs.output-dir }}")
+        [[ -n "${{ inputs.connection-name }}" ]] && ARGS+=(--connection-name "${{ inputs.connection-name }}")
+        [[ -n "${{ inputs.connection-file }}" ]] && ARGS+=(--connection-file "${{ github.action_path }}/connection.yml")
+        node "${{ github.action_path }}/dist/cli.js" generate-reports-from-sml "${ARGS[@]}"
       shell: bash
 
     # ── generate-notebook-from-connection ────────────────────────────────────

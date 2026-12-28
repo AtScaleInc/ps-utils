@@ -90,6 +90,19 @@ const SML_TO_AGG: Record<string, string> = {
   "count":          "count",
 };
 
+/**
+ * The data type of a measure's result, not of the column it reads: any count (of rows, non-null
+ * values or distinct values) is an integer whatever it counts, and a sum or average is numeric. Only
+ * minimum / maximum keep the column's type (the latest date is a date).
+ */
+export function measureResultType(calculationMethod: string | undefined, columnType: string | undefined): string {
+  const method = (calculationMethod ?? "sum").toLowerCase();
+  if (method.includes("count")) return "INT8";
+  const numeric = /^(INT|FLOAT|DECIMAL|NUMERIC|DOUBLE|REAL)/i.test(columnType ?? "");
+  if (method === "minimum" || method === "maximum") return columnType ?? "FLOAT64";
+  return numeric ? columnType! : "FLOAT64";
+}
+
 /** Approximate agg_type numeric for the mdx section. */
 const AGG_TYPE_NUM: Record<string, number> = {
   sum: 1, avg: 5, min: 3, max: 4, count: 8,
@@ -252,7 +265,7 @@ export class ExtractModelFromSMLOperation extends Operation<Params> {
       const aggString     = SML_TO_AGG[(m.calculation_method ?? "sum").toLowerCase()] ?? "sum";
       const aggTypeNum    = AGG_TYPE_NUM[aggString] ?? 1;
       const colTypes      = datasetColumnTypes.get(m.dataset);
-      const dataTypeStr   = colTypes?.get(m.column) ?? "FLOAT64";
+      const dataTypeStr   = measureResultType(m.calculation_method, colTypes?.get(m.column));
 
       mdxMetrics.push({
         query_name:        m.unique_name,

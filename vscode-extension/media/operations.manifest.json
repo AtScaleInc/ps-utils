@@ -26,6 +26,10 @@
         "generate-sml-from-bundle",
         "generate-sml-from-tabular",
         "analyze-powerbi-dax-gaps",
+        "rebind-powerbi-to-atscale",
+        "rebind-excel-to-atscale",
+        "rebind-tableau-to-atscale",
+        "rebind-reports-to-atscale",
         "analyze-tableau-hive-gaps",
         "generate-sml-from-ssas-multidimensional",
         "generate-report-from-xml",
@@ -56,6 +60,7 @@
         "generate-tableau-from-namespace",
         "generate-excel-from-namespace",
         "generate-powerbi-from-namespace",
+        "generate-reports-from-sml",
         "generate-notebook-from-connection"
       ]
     },
@@ -337,6 +342,90 @@
           "role": "input-file",
           "required": false,
           "default": "tableau.twb"
+        }
+      ]
+    },
+    "generate-reports-from-sml": {
+      "description": "Generate starter Excel, Power BI and Tableau reports and test queries from an SML model in one step, and check every output offline",
+      "group": "Visualization and Namespace Processing",
+      "contexts": [
+        "folder"
+      ],
+      "targetParam": {
+        "folder": "sml-dir"
+      },
+      "params": [
+        {
+          "name": "sml-dir",
+          "description": "SML folder (contains catalog.yml, models/, metrics/, dimensions/, datasets/)",
+          "type": "string",
+          "role": "input-dir",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "model-name",
+          "description": "Model label or unique_name (default: the first model)",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "output-dir",
+          "description": "Folder for every output (default: ./reports)",
+          "type": "string",
+          "role": "output-dir",
+          "required": false,
+          "default": "reports"
+        },
+        {
+          "name": "tools",
+          "description": "Comma list of report tools to generate: excel, powerbi, tableau",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": "excel,powerbi,tableau"
+        },
+        {
+          "name": "connection-file",
+          "description": "connections.yaml to embed in the reports (default: a placeholder pointing at atscale.example.com)",
+          "type": "string",
+          "role": "input-file",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "connection-name",
+          "description": "Connection in the connections file to use",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": "atscale"
+        },
+        {
+          "name": "tableau-version",
+          "description": "Target Tableau version: 2025 or 2024",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": "2025"
+        },
+        {
+          "name": "max-suggestions",
+          "description": "Most worksheets the namespace suggests",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": "25"
+        },
+        {
+          "name": "min-score",
+          "description": "Lowest score (0-1) of a suggested worksheet",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": "0.5"
         }
       ]
     },
@@ -838,7 +927,7 @@
       "params": [
         {
           "name": "xmla-file",
-          "description": "Path to the TMSL/XMLA export (createOrReplace JSON) to convert",
+          "description": "Path to the SSAS Tabular model to convert: a TMSL/XMLA createOrReplace or create export, or a .bim",
           "type": "string",
           "role": "input-file",
           "required": true,
@@ -944,6 +1033,462 @@
           "type": "string",
           "role": "output-dir",
           "required": true,
+          "default": null
+        }
+      ]
+    },
+    "rebind-powerbi-to-atscale": {
+      "description": "Rebind a live-connected Power BI report from SSAS Tabular names to an AtScale model: connection, visuals, slicers and filters, with a before-vs-after report",
+      "group": "SML Creation and Manipulation",
+      "contexts": [
+        "file",
+        "folder"
+      ],
+      "targetParam": {
+        "file": "pbix-file",
+        "folder": "sml-dir"
+      },
+      "params": [
+        {
+          "name": "pbix-file",
+          "description": "Live-connected Power BI report (.pbix) to rebind; it is not changed",
+          "type": "string",
+          "role": "input-file",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "sml-dir",
+          "description": "SML repository of the AtScale model the report should use",
+          "type": "string",
+          "role": "input-dir",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "xmla-server",
+          "description": "AtScale XMLA endpoint written as the report's Data Source, e.g. https://<host>/engine/xmla; omit to keep the report's connection",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "model-name",
+          "description": "unique_name of the AtScale model; needed only when --sml-dir holds several",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "catalog",
+          "description": "Initial Catalog for the connection (default: the catalog's unique_name in --sml-dir)",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "cube",
+          "description": "Cube for the connection (default: the model's unique_name)",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "powerbi-connection-type",
+          "description": "Power BI connection type: analysisServicesDatabaseLive (XMLA, default) or atScaleDatabaseLive",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": "analysisServicesDatabaseLive"
+        },
+        {
+          "name": "source-model-file",
+          "description": "SSAS Tabular model definition(s) the report was built on (.bim, or a TMSL create / createOrReplace export): a file, a comma-separated list or a folder; maps display columns and hierarchy levels to source columns",
+          "type": "string",
+          "role": "input-file",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "override-file",
+          "description": "Mapping CSV with target_entity and target_property filled in for fields to map by hand (the mapping CSV this operation writes)",
+          "type": "string",
+          "role": "input-file",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "measure-entity",
+          "description": "Entity that holds every AtScale measure in Power BI",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": "CubeMeasures"
+        },
+        {
+          "name": "name-source",
+          "description": "SML name Power BI shows for dimensions, attributes and measures: label or unique_name",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": "label"
+        },
+        {
+          "name": "level-binding",
+          "description": "How Power BI shows a dimension's level attributes: hierarchy (inside their hierarchy, AtScale's default) or column",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": "hierarchy"
+        },
+        {
+          "name": "output-file",
+          "description": "Rebound .pbix to write (default: '<name> (AtScale).pbix' beside the input)",
+          "type": "string",
+          "role": "output-file",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "mapping-output-file",
+          "description": "Field mapping CSV to write (default: '<name> - field mapping.csv' beside the output)",
+          "type": "string",
+          "role": "output-file",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "report-output-file",
+          "description": "Before-vs-after Markdown report to write (default: '<name> - rebinding report.md' beside the output)",
+          "type": "string",
+          "role": "output-file",
+          "required": false,
+          "default": null
+        }
+      ]
+    },
+    "rebind-excel-to-atscale": {
+      "description": "Rebind an Excel workbook from SSAS to an AtScale model: OLAP pivots, pivot charts, slicers, timelines, CUBE formulas and the connection, with a field mapping and a report",
+      "group": "SML Creation and Manipulation",
+      "contexts": [
+        "file",
+        "folder"
+      ],
+      "targetParam": {
+        "file": "excel-file",
+        "folder": "sml-dir"
+      },
+      "params": [
+        {
+          "name": "excel-file",
+          "description": "Excel workbook (.xlsx / .xlsm) connected to SSAS to rebind; it is not changed",
+          "type": "string",
+          "role": "input-file",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "sml-dir",
+          "description": "SML repository of the AtScale model the reports should use",
+          "type": "string",
+          "role": "input-dir",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "xmla-server",
+          "description": "AtScale XMLA endpoint to point the reports at, e.g. https://<host>/engine/xmla; omit to keep each report's connection",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "model-name",
+          "description": "unique_name of the AtScale model; needed only when --sml-dir holds several",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "catalog",
+          "description": "Catalog (Initial Catalog / Tableau database) for the connection (default: the catalog's unique_name in --sml-dir)",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "cube",
+          "description": "Cube for the connection (default: the model's unique_name)",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "source-model-file",
+          "description": "SSAS Tabular model definition(s) the reports were built on (.bim, or a TMSL create / createOrReplace export): a file, a comma-separated list or a folder; maps display columns and hierarchy levels to source columns",
+          "type": "string",
+          "role": "input-file",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "override-file",
+          "description": "Mapping CSV with target_entity / target_hierarchy / target_property filled in for fields to map by hand (a field mapping CSV or override-template.csv this operation writes)",
+          "type": "string",
+          "role": "input-file",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "name-source",
+          "description": "SML name written into Excel / Tableau MDX unique names: unique_name (default) or label",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "output-file",
+          "description": "Rebound workbook to write (default: '<name> (AtScale).xlsx' beside the input)",
+          "type": "string",
+          "role": "output-file",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "mapping-output-file",
+          "description": "Field mapping CSV to write (default: '<name> - field mapping.csv' beside the output)",
+          "type": "string",
+          "role": "output-file",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "report-output-file",
+          "description": "Markdown report to write (default: '<name> - rebinding report.md' beside the output)",
+          "type": "string",
+          "role": "output-file",
+          "required": false,
+          "default": null
+        }
+      ]
+    },
+    "rebind-tableau-to-atscale": {
+      "description": "Rebind a Tableau workbook from SSAS (msolap) to an AtScale model: data sources, shelves, filters and the connection, with a field mapping and a report",
+      "group": "SML Creation and Manipulation",
+      "contexts": [
+        "file",
+        "folder"
+      ],
+      "targetParam": {
+        "file": "tableau-file",
+        "folder": "sml-dir"
+      },
+      "params": [
+        {
+          "name": "tableau-file",
+          "description": "Tableau workbook (.twb / .twbx) with SSAS (msolap) data sources to rebind; it is not changed",
+          "type": "string",
+          "role": "input-file",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "sml-dir",
+          "description": "SML repository of the AtScale model the reports should use",
+          "type": "string",
+          "role": "input-dir",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "xmla-server",
+          "description": "AtScale XMLA endpoint to point the reports at, e.g. https://<host>/engine/xmla; omit to keep each report's connection",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "model-name",
+          "description": "unique_name of the AtScale model; needed only when --sml-dir holds several",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "catalog",
+          "description": "Catalog (Initial Catalog / Tableau database) for the connection (default: the catalog's unique_name in --sml-dir)",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "cube",
+          "description": "Cube for the connection (default: the model's unique_name)",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "source-model-file",
+          "description": "SSAS Tabular model definition(s) the reports were built on (.bim, or a TMSL create / createOrReplace export): a file, a comma-separated list or a folder; maps display columns and hierarchy levels to source columns",
+          "type": "string",
+          "role": "input-file",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "override-file",
+          "description": "Mapping CSV with target_entity / target_hierarchy / target_property filled in for fields to map by hand (a field mapping CSV or override-template.csv this operation writes)",
+          "type": "string",
+          "role": "input-file",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "name-source",
+          "description": "SML name written into Excel / Tableau MDX unique names: unique_name (default) or label",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "output-file",
+          "description": "Rebound workbook to write (default: '<name> (AtScale).twb[x]' beside the input)",
+          "type": "string",
+          "role": "output-file",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "mapping-output-file",
+          "description": "Field mapping CSV to write (default: '<name> - field mapping.csv' beside the output)",
+          "type": "string",
+          "role": "output-file",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "report-output-file",
+          "description": "Markdown report to write (default: '<name> - rebinding report.md' beside the output)",
+          "type": "string",
+          "role": "output-file",
+          "required": false,
+          "default": null
+        }
+      ]
+    },
+    "rebind-reports-to-atscale": {
+      "description": "Rebind a folder of existing SSAS reports (Power BI, Excel, Tableau) to an AtScale model in one run, with a summary and one override template for every unresolved field",
+      "group": "SML Creation and Manipulation",
+      "contexts": [
+        "file",
+        "folder"
+      ],
+      "targetParam": {
+        "file": "source-model-file",
+        "folder": "sml-dir"
+      },
+      "params": [
+        {
+          "name": "reports",
+          "description": "Reports to rebind: a folder (its .pbix, .xlsx, .xlsm, .twb and .twbx files), a file, or a comma-separated list",
+          "type": "string",
+          "role": "scalar",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "sml-dir",
+          "description": "SML repository of the AtScale model the reports should use",
+          "type": "string",
+          "role": "input-dir",
+          "required": true,
+          "default": null
+        },
+        {
+          "name": "xmla-server",
+          "description": "AtScale XMLA endpoint to point the reports at, e.g. https://<host>/engine/xmla; omit to keep each report's connection",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "model-name",
+          "description": "unique_name of the AtScale model; needed only when --sml-dir holds several",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "catalog",
+          "description": "Catalog (Initial Catalog / Tableau database) for the connection (default: the catalog's unique_name in --sml-dir)",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "cube",
+          "description": "Cube for the connection (default: the model's unique_name)",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "source-model-file",
+          "description": "SSAS Tabular model definition(s) the reports were built on (.bim, or a TMSL create / createOrReplace export): a file, a comma-separated list or a folder; maps display columns and hierarchy levels to source columns",
+          "type": "string",
+          "role": "input-file",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "override-file",
+          "description": "Mapping CSV with target_entity / target_hierarchy / target_property filled in for fields to map by hand (a field mapping CSV or override-template.csv this operation writes)",
+          "type": "string",
+          "role": "input-file",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "powerbi-name-source",
+          "description": "SML name Power BI shows for dimensions, attributes and measures: label (default) or unique_name",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "mdx-name-source",
+          "description": "SML name written into Excel / Tableau MDX unique names: unique_name (default) or label",
+          "type": "string",
+          "role": "scalar",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "output-dir",
+          "description": "Folder for the rebound reports and the summary (default: 'atscale' beside the first input)",
+          "type": "string",
+          "role": "output-dir",
+          "required": false,
           "default": null
         }
       ]

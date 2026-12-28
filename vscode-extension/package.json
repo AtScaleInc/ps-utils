@@ -164,6 +164,11 @@
         "category": "PS-Utils"
       },
       {
+        "command": "psUtils.op.generate-reports-from-sml",
+        "title": "generate-reports-from-sml",
+        "category": "PS-Utils"
+      },
+      {
         "command": "psUtils.op.echo-connection-metadata",
         "title": "echo-connection-metadata",
         "category": "PS-Utils"
@@ -196,6 +201,26 @@
       {
         "command": "psUtils.op.analyze-powerbi-dax-gaps",
         "title": "analyze-powerbi-dax-gaps",
+        "category": "PS-Utils"
+      },
+      {
+        "command": "psUtils.op.rebind-powerbi-to-atscale",
+        "title": "rebind-powerbi-to-atscale",
+        "category": "PS-Utils"
+      },
+      {
+        "command": "psUtils.op.rebind-excel-to-atscale",
+        "title": "rebind-excel-to-atscale",
+        "category": "PS-Utils"
+      },
+      {
+        "command": "psUtils.op.rebind-tableau-to-atscale",
+        "title": "rebind-tableau-to-atscale",
+        "category": "PS-Utils"
+      },
+      {
+        "command": "psUtils.op.rebind-reports-to-atscale",
+        "title": "rebind-reports-to-atscale",
         "category": "PS-Utils"
       },
       {
@@ -634,61 +659,77 @@
           "group": "1_ops@8"
         },
         {
-          "command": "psUtils.op.analyze-tableau-hive-gaps",
-          "group": "1_ops@9",
-          "when": "explorerResourceIsFolder"
+          "command": "psUtils.op.rebind-powerbi-to-atscale",
+          "group": "1_ops@9"
         },
         {
-          "command": "psUtils.op.generate-sml-from-ssas-multidimensional",
+          "command": "psUtils.op.rebind-excel-to-atscale",
           "group": "1_ops@10"
         },
         {
-          "command": "psUtils.op.generate-report-from-xml",
-          "group": "1_ops@11",
-          "when": "!explorerResourceIsFolder"
+          "command": "psUtils.op.rebind-tableau-to-atscale",
+          "group": "1_ops@11"
         },
         {
-          "command": "psUtils.op.generate-report-from-sml",
-          "group": "1_ops@12",
-          "when": "explorerResourceIsFolder"
+          "command": "psUtils.op.rebind-reports-to-atscale",
+          "group": "1_ops@12"
         },
         {
-          "command": "psUtils.op.generate-shared-model-plan",
+          "command": "psUtils.op.analyze-tableau-hive-gaps",
           "group": "1_ops@13",
           "when": "explorerResourceIsFolder"
         },
         {
-          "command": "psUtils.op.apply-shared-model-plan-option",
+          "command": "psUtils.op.generate-sml-from-ssas-multidimensional",
           "group": "1_ops@14"
         },
         {
-          "command": "psUtils.op.generate-dc-cube-from-sml",
+          "command": "psUtils.op.generate-report-from-xml",
           "group": "1_ops@15",
-          "when": "explorerResourceIsFolder"
+          "when": "!explorerResourceIsFolder"
         },
         {
-          "command": "psUtils.op.apply-style-to-sml",
+          "command": "psUtils.op.generate-report-from-sml",
           "group": "1_ops@16",
           "when": "explorerResourceIsFolder"
         },
         {
-          "command": "psUtils.op.generate-sml-docs",
+          "command": "psUtils.op.generate-shared-model-plan",
           "group": "1_ops@17",
           "when": "explorerResourceIsFolder"
         },
         {
-          "command": "psUtils.op.clean-unused-sml-objects",
-          "group": "1_ops@18",
-          "when": "explorerResourceIsFolder"
+          "command": "psUtils.op.apply-shared-model-plan-option",
+          "group": "1_ops@18"
         },
         {
-          "command": "psUtils.op.generate-ddl-from-atscale",
+          "command": "psUtils.op.generate-dc-cube-from-sml",
           "group": "1_ops@19",
           "when": "explorerResourceIsFolder"
         },
         {
-          "command": "psUtils.op.generate-metrics-from-model",
+          "command": "psUtils.op.apply-style-to-sml",
           "group": "1_ops@20",
+          "when": "explorerResourceIsFolder"
+        },
+        {
+          "command": "psUtils.op.generate-sml-docs",
+          "group": "1_ops@21",
+          "when": "explorerResourceIsFolder"
+        },
+        {
+          "command": "psUtils.op.clean-unused-sml-objects",
+          "group": "1_ops@22",
+          "when": "explorerResourceIsFolder"
+        },
+        {
+          "command": "psUtils.op.generate-ddl-from-atscale",
+          "group": "1_ops@23",
+          "when": "explorerResourceIsFolder"
+        },
+        {
+          "command": "psUtils.op.generate-metrics-from-model",
+          "group": "1_ops@24",
           "when": "!explorerResourceIsFolder"
         }
       ],
@@ -733,8 +774,13 @@
           "group": "1_ops@4"
         },
         {
-          "command": "psUtils.op.generate-notebook-from-connection",
+          "command": "psUtils.op.generate-reports-from-sml",
           "group": "1_ops@5",
+          "when": "explorerResourceIsFolder"
+        },
+        {
+          "command": "psUtils.op.generate-notebook-from-connection",
+          "group": "1_ops@6",
           "when": "!explorerResourceIsFolder"
         }
       ],
