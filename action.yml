@@ -514,9 +514,10 @@ inputs:
     required: false
   sql-output-file:
     description: >
-      SQL script that creates and loads the Data Catalog tables; relative paths are written inside output-dir
-      (default: data_catalog/data_catalog.sql).
-      Used by: generate-dc-cube-from-sml.
+      SQL output file.
+      For generate-dc-cube-from-sml: script that creates and loads the Data Catalog tables; relative
+      paths are written inside output-dir (default: data_catalog/data_catalog.sql).
+      For generate-queries-from-sml / generate-queries-from-model: the generated SQL query JSON file.
     required: false
   include-mapping-datasets:
     description: >
@@ -640,11 +641,11 @@ inputs:
   # ── generate-ddl-from-data-shape / generate-data-from-data-shape / generate-data-from-data-shape-to-connection ──
   input-file:
     description: >
-      Path to the data-shape.yaml fingerprint file.
-      Used by: generate-ddl-from-data-shape, generate-data-from-data-shape,
-               generate-data-from-data-shape-to-connection.
+      Path to the operation's input file.
+      For generate-ddl-from-data-shape / generate-data-from-data-shape /
+      generate-data-from-data-shape-to-connection: the fingerprint YAML file (default: data-shape.yaml).
+      For atscale-import-aggregates: the export JSON file to import (required).
     required: false
-    default: "data-shape.yaml"
   scale-factor:
     description: >
       Scale row and member counts by this factor (default: 1.0; use < 1 for smaller datasets).
@@ -860,11 +861,6 @@ inputs:
       Path to write the generated XMLA (MDX) query JSON file.
       Used by: generate-queries-from-sml, generate-queries-from-model.
     required: false
-  sql-output-file:
-    description: >
-      Path to write the generated SQL query JSON file.
-      Used by: generate-queries-from-sml, generate-queries-from-model.
-    required: false
   cube-name:
     description: >
       Override the cube name used in MDX FROM and SQL FROM clauses.
@@ -1045,11 +1041,6 @@ inputs:
       Used by: atscale-rebuild-aggregates.
     required: false
     default: "true"
-  input-file:
-    description: >
-      Path to the export JSON file to import.
-      Used by: atscale-import-aggregates.
-    required: false
   source-atscale-connection-name:
     description: >
       Name of the AtScale connection entry for the SOURCE instance the export came from. Only
@@ -2063,7 +2054,7 @@ runs:
       if: inputs.operation == 'generate-ddl-from-data-shape'
       run: |
         ARGS=(
-          --input-file "${{ inputs.input-file }}"
+          --input-file "${{ inputs.input-file || 'data-shape.yaml' }}"
           --dialect    "${{ inputs.dialect }}"
           --verbose true
         )
@@ -2077,7 +2068,7 @@ runs:
       if: inputs.operation == 'generate-data-from-data-shape'
       run: |
         ARGS=(
-          --input-file "${{ inputs.input-file }}"
+          --input-file "${{ inputs.input-file || 'data-shape.yaml' }}"
           --verbose true
         )
         [[ -n "${{ inputs.output-dir }}"    ]] && ARGS+=(--output-dir    "${{ inputs.output-dir }}")
@@ -2094,7 +2085,7 @@ runs:
         ARGS=(
           --connection-file "${{ github.action_path }}/connection.yml"
           --connection-name "${{ inputs.connection-name }}"
-          --input-file      "${{ inputs.input-file }}"
+          --input-file      "${{ inputs.input-file || 'data-shape.yaml' }}"
           --batch-size      "${{ inputs.batch-size }}"
           --verbose true
         )

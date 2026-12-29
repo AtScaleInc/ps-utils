@@ -80,15 +80,33 @@ const SML_TO_MODEL_DTYPE: Record<string, string> = {
   datetime: "DATETIME",
 };
 
-/** SML calculation_method → model.yaml agg_type_string */
+/**
+ * SML calculation_method → model.yaml agg_type_string, in the names generate-tableau-from-namespace knows.
+ * Two have no exact name there: a percentile becomes "median", and "sum distinct" stays "sum".
+ */
 const SML_TO_AGG: Record<string, string> = {
-  "sum":            "sum",
-  "average":        "avg",
-  "minimum":        "min",
-  "maximum":        "max",
-  "count non-null": "count",
-  "count":          "count",
+  "sum":                      "sum",
+  "sum distinct":             "sum",
+  "average":                  "avg",
+  "minimum":                  "min",
+  "maximum":                  "max",
+  "count non-null":           "count",
+  "count":                    "count",
+  "count_if":                 "count",
+  "count distinct":           "countd",
+  "estimated count distinct": "countd",
+  "distinct count estimate":  "countd",   // the spelling sml-serializer.ts writes
+  "percentile":               "median",
+  "stddev_pop":               "std",
+  "stddev_samp":              "std",
+  "var_pop":                  "var",
+  "var_samp":                 "var",
 };
+
+/** agg_type_string for an SML calculation_method; undefined for one this operation does not know. */
+export function aggregationOf(calculationMethod: string | undefined): string | undefined {
+  return SML_TO_AGG[(calculationMethod ?? "sum").trim().toLowerCase()];
+}
 
 /**
  * The data type of a measure's result, not of the column it reads: any count (of rows, non-null
@@ -105,7 +123,7 @@ export function measureResultType(calculationMethod: string | undefined, columnT
 
 /** Approximate agg_type numeric for the mdx section. */
 const AGG_TYPE_NUM: Record<string, number> = {
-  sum: 1, avg: 5, min: 3, max: 4, count: 8,
+  sum: 1, avg: 5, min: 3, max: 4, count: 8, countd: 8, std: 7, var: 6, median: 0,
 };
 
 /**
@@ -262,7 +280,9 @@ export class ExtractModelFromSMLOperation extends Operation<Params> {
         continue;
       }
 
-      const aggString     = SML_TO_AGG[(m.calculation_method ?? "sum").toLowerCase()] ?? "sum";
+      const knownAgg      = aggregationOf(m.calculation_method);
+      if (!knownAgg) this.logger.info(`Warning: metric ${m.unique_name} has an unknown calculation_method "${m.calculation_method}"; treated as sum`);
+      const aggString     = knownAgg ?? "sum";
       const aggTypeNum    = AGG_TYPE_NUM[aggString] ?? 1;
       const colTypes      = datasetColumnTypes.get(m.dataset);
       const dataTypeStr   = measureResultType(m.calculation_method, colTypes?.get(m.column));

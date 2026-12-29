@@ -638,6 +638,12 @@ export function convertTabularToSml(
     .sort();
   const dimTables = [...usedTables].filter((n) => !factTablesSet.has(n)).sort();
   const allModeled = [...factTables, ...dimTables];
+  if (allModeled.length === 0) {
+    throw new Error(
+      `Nothing to convert: none of the ${tables.size} table(s) in this model has a relationship, so the SML model would be empty. ` +
+        "Tables are converted as facts and dimensions through their relationships; add the relationships to the Tabular model and export it again.",
+    );
+  }
 
   for (const t of orphanTables) {
     logIssue(
