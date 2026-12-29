@@ -1,6 +1,6 @@
 import { load } from "js-yaml";
 import { describe, expect, it } from "vitest";
-import { convertTabularToSml, type TmslDocument } from "../generate-sml-from-tabular/tabular-converter.js";
+import { convertTabularToSml, normalizeTmsl, type TmslDocument } from "../generate-sml-from-tabular/tabular-converter.js";
 
 /**
  * Synthetic TMSL fixture exercising the highest-risk logic ported from
@@ -225,5 +225,37 @@ describe("generate-sml-from-tabular converter", () => {
     expect(report.summary.measuresDeferred).toBe(1);
     expect(report.summary.metricsConverted).toBe(1);
     expect(report.summary.calculationsConverted).toBe(2);
+  });
+});
+
+describe("normalizeTmsl", () => {
+  const model = { tables: [{ name: "T", columns: [] }] };
+  it("accepts createOrReplace, create, a .bim and a bare model, filling in missing lists", async () => {
+    for (const raw of [
+      { createOrReplace: { database: { name: "D", model } } },
+      { create: { database: { name: "D", model } } },
+      { name: "D", compatibilityLevel: 1500, model },
+      model,
+    ]) {
+      const t = normalizeTmsl(raw);
+      expect(t.createOrReplace.database.model.tables.map((x: any) => x.name)).toEqual(["T"]);
+      expect(t.createOrReplace.database.model.relationships).toEqual([]);
+    }
+    expect(() => normalizeTmsl({ refresh: {} })).toThrow(/Not an SSAS Tabular model definition/);
+  });
+});
+
+describe("normalizeTmsl: hierarchies without levels", () => {
+  it("leaves out a hierarchy with no levels and reports it", () => {
+    const warnings: string[] = [];
+    const doc = normalizeTmsl({
+      model: {
+        tables: [{ name: "Product", columns: [], hierarchies: [{ name: "Empty" }, { name: "None", levels: [] }, { name: "Category", levels: [{ name: "Category", ordinal: 0, column: "Category" }] }] }],
+      },
+    }, (m) => warnings.push(m));
+    const hiers = (doc.createOrReplace.database.model.tables[0] as { hierarchies: { name: string }[] }).hierarchies;
+    expect(hiers.map((h) => h.name)).toEqual(["Category"]);
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toContain('"Empty"');
   });
 });

@@ -150,10 +150,9 @@
             "Property": "<%= measure %>"
           }
         },
-        "type": "Advanced",
-        <% if (worksheet.filters && worksheet.filters.length > 0) { 
+        "type": "Advanced"<% if (worksheet.filters && worksheet.filters.length > 0) {
              let alreadyFiltered = false;
-             worksheet.filters.forEach((filter) => { if (filter.field == measure && filter.excludeNull == true && alreadyFiltered == false) { %>
+             worksheet.filters.forEach((filter) => { if (filter.field == measure && filter.excludeNull == true && alreadyFiltered == false) { %>,
           "filter": {
             "Version": 2,
             "From": [
@@ -314,7 +313,7 @@
           }
         <% }
           else {%>
-        "type": "Categorical",
+        "type": "Categorical"
         <% } %>
       }
     ]

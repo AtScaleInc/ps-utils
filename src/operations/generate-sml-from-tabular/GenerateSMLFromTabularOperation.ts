@@ -26,7 +26,7 @@ import { Operation } from "../Operation.js";
 import { ParameterSet, StringParameter } from "../../Parameters.js";
 import type { ServiceRegistry } from "../../services/registry.js";
 import type { Logger } from "../../logging.js";
-import { convertTabularToSml, type TmslDocument, type Warehouse } from "./tabular-converter.js";
+import { convertTabularToSml, normalizeTmsl, type Warehouse } from "./tabular-converter.js";
 import { writeSmlFiles } from "../generate-sml-shared.js";
 import {
   applyModelCompatibilityPolicy,
@@ -54,7 +54,7 @@ class GenerateSMLFromTabularParamsSet extends ParameterSet {
   parameters = [
     new (class extends StringParameter {
       name        = "xmla-file";
-      description = "Path to the TMSL/XMLA export (createOrReplace JSON) to convert";
+      description = "Path to the SSAS Tabular model to convert: a TMSL/XMLA createOrReplace or create export, or a .bim";
       required    = true;
     })(),
     new (class extends StringParameter {
@@ -145,7 +145,8 @@ export class GenerateSMLFromTabularOperation extends Operation<Params> {
 
     this.logger.log(`[GenerateSMLFromTabular] Reading: ${xmlaFile}`);
     const rawContent = fs.readFileSync(xmlaFile, "utf8");
-    const tmsl = JSON.parse(rawContent) as TmslDocument;
+    // A plain `create` export or a bare .bim is accepted as well as `createOrReplace`.
+    const tmsl = normalizeTmsl(JSON.parse(rawContent.replace(/^\uFEFF/, "")), (m) => this.logger.info(`[GenerateSMLFromTabular] Warning: ${m}`));
 
     const { sml: generatedSml } = convertTabularToSml(tmsl, {
       tmslFileName:    path.basename(xmlaFile),

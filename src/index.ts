@@ -287,6 +287,138 @@ export async function analyzePowerBIDaxGaps(p: AnalyzePowerBIDaxGapsParams, o: L
   } finally { cleanup(); }
 }
 
+export type RebindPowerBIToAtScaleParams = {
+  pbixFile: FileInput;
+  smlDir: DirInput;
+  xmlaServer?: string;
+  modelName?: string;
+  catalog?: string;
+  cube?: string;
+  powerbiConnectionType?: string;
+  sourceModelFile?: FileInput;
+  overrideFile?: FileInput;
+  measureEntity?: string;
+  nameSource?: string;
+  levelBinding?: string;
+  outputFile?: string;
+  mappingOutputFile?: string;
+  reportOutputFile?: string;
+};
+
+export async function rebindPowerBIToAtScale(p: RebindPowerBIToAtScaleParams, o: LibraryOptions = {}) {
+  const { params, flush, cleanup } = await resolveIO(p as Record<string, unknown>, {
+    inputFiles: ["pbixFile", "sourceModelFile", "overrideFile"],
+    inputDirs: ["smlDir"],
+  });
+  try {
+    await run("rebind-powerbi-to-atscale", Object.assign({
+      "measure-entity": "CubeMeasures",
+      "name-source": "label",
+      "powerbi-connection-type": "analysisServicesDatabaseLive",
+    }, cc2kebab(params)), o);
+    await flush();
+  } finally { cleanup(); }
+}
+
+type CommonRebindLibraryParams = {
+  smlDir: DirInput;
+  xmlaServer?: string;
+  modelName?: string;
+  catalog?: string;
+  cube?: string;
+  /** One file, a comma-separated list or a folder of SSAS Tabular definitions (.bim / TMSL). */
+  sourceModelFile?: string;
+  overrideFile?: FileInput;
+};
+
+export type RebindExcelToAtScaleParams = CommonRebindLibraryParams & {
+  excelFile: FileInput;
+  nameSource?: string;
+  outputFile?: string;
+  mappingOutputFile?: string;
+  reportOutputFile?: string;
+};
+
+export async function rebindExcelToAtScale(p: RebindExcelToAtScaleParams, o: LibraryOptions = {}) {
+  const { params, flush, cleanup } = await resolveIO(p as Record<string, unknown>, {
+    inputFiles: ["excelFile", "overrideFile"],
+    inputDirs: ["smlDir"],
+  });
+  try {
+    await run("rebind-excel-to-atscale", Object.assign({ "name-source": "unique_name" }, cc2kebab(params)), o);
+    await flush();
+  } finally { cleanup(); }
+}
+
+export type RebindTableauToAtScaleParams = CommonRebindLibraryParams & {
+  tableauFile: FileInput;
+  nameSource?: string;
+  outputFile?: string;
+  mappingOutputFile?: string;
+  reportOutputFile?: string;
+};
+
+export async function rebindTableauToAtScale(p: RebindTableauToAtScaleParams, o: LibraryOptions = {}) {
+  const { params, flush, cleanup } = await resolveIO(p as Record<string, unknown>, {
+    inputFiles: ["tableauFile", "overrideFile"],
+    inputDirs: ["smlDir"],
+  });
+  try {
+    await run("rebind-tableau-to-atscale", Object.assign({ "name-source": "unique_name" }, cc2kebab(params)), o);
+    await flush();
+  } finally { cleanup(); }
+}
+
+export type RebindReportsToAtScaleParams = CommonRebindLibraryParams & {
+  /** A folder of reports, one report, or a comma-separated list of paths. */
+  reports: string;
+  powerbiNameSource?: string;
+  mdxNameSource?: string;
+  outputDir?: string;
+};
+
+export async function rebindReportsToAtScale(p: RebindReportsToAtScaleParams, o: LibraryOptions = {}) {
+  const { params, flush, cleanup } = await resolveIO(p as Record<string, unknown>, {
+    inputFiles: ["overrideFile"],
+    inputDirs: ["smlDir"],
+  });
+  try {
+    await run("rebind-reports-to-atscale", Object.assign({ "powerbi-name-source": "label", "mdx-name-source": "unique_name" }, cc2kebab(params)), o);
+    await flush();
+  } finally { cleanup(); }
+}
+
+export type GenerateReportsFromSMLParams = {
+  smlDir: DirInput;
+  modelName?: string;
+  outputDir?: DirOutput;        // default: "output/reports"
+  tools?: string;               // default: "excel,powerbi,tableau"
+  connectionFile?: FileInput;   // default: a placeholder pointing at atscale.example.com
+  connectionName?: string;      // default: "atscale"
+  tableauVersion?: string;      // default: "2025"
+  maxSuggestions?: string;      // default: "25"
+  minScore?: string;            // default: "0.5"
+};
+
+export async function generateReportsFromSML(p: GenerateReportsFromSMLParams, o: LibraryOptions = {}) {
+  const { params, flush, cleanup } = await resolveIO(p as Record<string, unknown>, {
+    inputFiles: ["connectionFile"],
+    inputDirs: ["smlDir"],
+    outputDirs: ["outputDir"],
+  });
+  try {
+    await run("generate-reports-from-sml", Object.assign({
+      "output-dir": "output/reports",
+      tools: "excel,powerbi,tableau",
+      "connection-name": "atscale",
+      "tableau-version": "2025",
+      "max-suggestions": "25",
+      "min-score": "0.5",
+    }, cc2kebab(params)), o);
+    await flush();
+  } finally { cleanup(); }
+}
+
 export type AnalyzeTableauHiveGapsParams = {
   /** A .twb/.twbx/.tds/.tdsx file, or a directory of them. */
   tableauPath: DirInput;

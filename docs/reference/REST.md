@@ -22,6 +22,10 @@
     - [`generate-sml-from-bundle`](#generate-sml-from-bundle)
     - [`generate-sml-from-tabular`](#generate-sml-from-tabular)
     - [`analyze-powerbi-dax-gaps`](#analyze-powerbi-dax-gaps)
+    - [`rebind-powerbi-to-atscale`](#rebind-powerbi-to-atscale)
+    - [`rebind-excel-to-atscale`](#rebind-excel-to-atscale)
+    - [`rebind-tableau-to-atscale`](#rebind-tableau-to-atscale)
+    - [`rebind-reports-to-atscale`](#rebind-reports-to-atscale)
     - [`analyze-tableau-hive-gaps`](#analyze-tableau-hive-gaps)
     - [`generate-sml-from-ssas-multidimensional`](#generate-sml-from-ssas-multidimensional)
     - [`generate-report-from-xml`](#generate-report-from-xml)
@@ -45,6 +49,7 @@
     - [`generate-tableau-from-namespace`](#generate-tableau-from-namespace)
     - [`generate-excel-from-namespace`](#generate-excel-from-namespace)
     - [`generate-powerbi-from-namespace`](#generate-powerbi-from-namespace)
+    - [`generate-reports-from-sml`](#generate-reports-from-sml)
     - [`generate-notebook-from-connection`](#generate-notebook-from-connection)
   - Testing / Query Processing
     - [`generate-queries-from-sml`](#generate-queries-from-sml)
@@ -515,7 +520,7 @@ curl -X POST http://localhost:4000/rest/generate-sml-from-bundle \
 
 | Field (JSON key) | Type | Required | Description |
 |-----------------|------|----------|-------------|
-| `xmlaFile` | `String` | Yes\* | Path to the TMSL/XMLA export (createOrReplace JSON) to convert |
+| `xmlaFile` | `String` | Yes\* | Path to the SSAS Tabular model to convert: a TMSL/XMLA createOrReplace or create export, or a .bim |
 | `xmlaFileContent` | `String` | No | Raw string content — alternative to `xmlaFile` |
 | `xmlaFileUpload` | file field | No | Multipart upload — alternative to `xmlaFile` |
 | `warehouse` | `String` | Yes | Target warehouse dialect: Snowflake, Databricks, BigQuery, or Postgres |
@@ -583,6 +588,211 @@ curl -X POST http://localhost:4000/rest/analyze-powerbi-dax-gaps \
 # With file upload (multipart/form-data):
 curl -X POST http://localhost:4000/rest/analyze-powerbi-dax-gaps \
   -F "pbixFileUpload=@/path/to/file"
+```
+
+---
+
+### `rebind-powerbi-to-atscale`
+
+[↑ Table of Contents](#table-of-contents)
+
+> Rebind a live-connected Power BI report from SSAS Tabular names to an AtScale model: connection, visuals, slicers and filters, with a before-vs-after report
+
+**Endpoint:** `POST /rest/rebind-powerbi-to-atscale`  |  **GraphQL:** `rebindPowerbiToAtscale`
+
+| Field (JSON key) | Type | Required | Description |
+|-----------------|------|----------|-------------|
+| `pbixFile` | `String` | Yes\* | Live-connected Power BI report (.pbix) to rebind; it is not changed |
+| `pbixFileContent` | `String` | No | Raw string content — alternative to `pbixFile` |
+| `pbixFileUpload` | file field | No | Multipart upload — alternative to `pbixFile` |
+| `smlDir` | `String` | Yes | SML repository of the AtScale model the report should use |
+| `xmlaServer` | `String` | No | AtScale XMLA endpoint written as the report's Data Source, e.g. https://<host>/engine/xmla; omit to keep the report's connection |
+| `modelName` | `String` | No | unique_name of the AtScale model; needed only when --sml-dir holds several |
+| `catalog` | `String` | No | Initial Catalog for the connection (default: the catalog's unique_name in --sml-dir) |
+| `cube` | `String` | No | Cube for the connection (default: the model's unique_name) |
+| `powerbiConnectionType` | `String` | No | Power BI connection type: analysisServicesDatabaseLive (XMLA, default) or atScaleDatabaseLive |
+| `sourceModelFile` | `String` | No | SSAS Tabular model definition(s) the report was built on (.bim, or a TMSL create / createOrReplace export): a file, a comma-separated list or a folder; maps display columns and hierarchy levels to source columns |
+| `sourceModelFileContent` | `String` | No | Raw string content — alternative to `sourceModelFile` |
+| `sourceModelFileUpload` | file field | No | Multipart upload — alternative to `sourceModelFile` |
+| `overrideFile` | `String` | No | Mapping CSV with target_entity and target_property filled in for fields to map by hand (the mapping CSV this operation writes) |
+| `overrideFileContent` | `String` | No | Raw string content — alternative to `overrideFile` |
+| `overrideFileUpload` | file field | No | Multipart upload — alternative to `overrideFile` |
+| `measureEntity` | `String` | No | Entity that holds every AtScale measure in Power BI |
+| `nameSource` | `String` | No | SML name Power BI shows for dimensions, attributes and measures: label or unique_name |
+| `levelBinding` | `String` | No | How Power BI shows a dimension's level attributes: hierarchy (inside their hierarchy, AtScale's default) or column |
+
+\* Required when neither the `Content` nor `Upload` variant is provided.
+
+**curl (JSON):**
+
+```bash
+curl -X POST http://localhost:4000/rest/rebind-powerbi-to-atscale \
+  -H "Content-Type: application/json" \
+  -d '{
+      "pbixFileContent": "--- # inline YAML/file content",
+      "smlDir": "value",
+      "sourceModelFileContent": "--- # inline YAML/file content",
+      "overrideFileContent": "--- # inline YAML/file content"
+  }'
+```
+
+```bash
+# With file upload (multipart/form-data):
+curl -X POST http://localhost:4000/rest/rebind-powerbi-to-atscale \
+  -F "pbixFileUpload=@/path/to/file" \
+  -F "sourceModelFileUpload=@/path/to/file" \
+  -F "smlDir=value"
+```
+
+---
+
+### `rebind-excel-to-atscale`
+
+[↑ Table of Contents](#table-of-contents)
+
+> Rebind an Excel workbook from SSAS to an AtScale model: OLAP pivots, pivot charts, slicers, timelines, CUBE formulas and the connection, with a field mapping and a report
+
+**Endpoint:** `POST /rest/rebind-excel-to-atscale`  |  **GraphQL:** `rebindExcelToAtscale`
+
+| Field (JSON key) | Type | Required | Description |
+|-----------------|------|----------|-------------|
+| `excelFile` | `String` | Yes\* | Excel workbook (.xlsx / .xlsm) connected to SSAS to rebind; it is not changed |
+| `excelFileContent` | `String` | No | Raw string content — alternative to `excelFile` |
+| `excelFileUpload` | file field | No | Multipart upload — alternative to `excelFile` |
+| `smlDir` | `String` | Yes | SML repository of the AtScale model the reports should use |
+| `xmlaServer` | `String` | No | AtScale XMLA endpoint to point the reports at, e.g. https://<host>/engine/xmla; omit to keep each report's connection |
+| `modelName` | `String` | No | unique_name of the AtScale model; needed only when --sml-dir holds several |
+| `catalog` | `String` | No | Catalog (Initial Catalog / Tableau database) for the connection (default: the catalog's unique_name in --sml-dir) |
+| `cube` | `String` | No | Cube for the connection (default: the model's unique_name) |
+| `sourceModelFile` | `String` | No | SSAS Tabular model definition(s) the reports were built on (.bim, or a TMSL create / createOrReplace export): a file, a comma-separated list or a folder; maps display columns and hierarchy levels to source columns |
+| `sourceModelFileContent` | `String` | No | Raw string content — alternative to `sourceModelFile` |
+| `sourceModelFileUpload` | file field | No | Multipart upload — alternative to `sourceModelFile` |
+| `overrideFile` | `String` | No | Mapping CSV with target_entity / target_hierarchy / target_property filled in for fields to map by hand (a field mapping CSV or override-template.csv this operation writes) |
+| `overrideFileContent` | `String` | No | Raw string content — alternative to `overrideFile` |
+| `overrideFileUpload` | file field | No | Multipart upload — alternative to `overrideFile` |
+| `nameSource` | `String` | No | SML name written into Excel / Tableau MDX unique names: unique_name (default) or label |
+
+\* Required when neither the `Content` nor `Upload` variant is provided.
+
+**curl (JSON):**
+
+```bash
+curl -X POST http://localhost:4000/rest/rebind-excel-to-atscale \
+  -H "Content-Type: application/json" \
+  -d '{
+      "excelFileContent": "--- # inline YAML/file content",
+      "smlDir": "value",
+      "sourceModelFileContent": "--- # inline YAML/file content",
+      "overrideFileContent": "--- # inline YAML/file content"
+  }'
+```
+
+```bash
+# With file upload (multipart/form-data):
+curl -X POST http://localhost:4000/rest/rebind-excel-to-atscale \
+  -F "excelFileUpload=@/path/to/file" \
+  -F "sourceModelFileUpload=@/path/to/file" \
+  -F "smlDir=value"
+```
+
+---
+
+### `rebind-tableau-to-atscale`
+
+[↑ Table of Contents](#table-of-contents)
+
+> Rebind a Tableau workbook from SSAS (msolap) to an AtScale model: data sources, shelves, filters and the connection, with a field mapping and a report
+
+**Endpoint:** `POST /rest/rebind-tableau-to-atscale`  |  **GraphQL:** `rebindTableauToAtscale`
+
+| Field (JSON key) | Type | Required | Description |
+|-----------------|------|----------|-------------|
+| `tableauFile` | `String` | Yes\* | Tableau workbook (.twb / .twbx) with SSAS (msolap) data sources to rebind; it is not changed |
+| `tableauFileContent` | `String` | No | Raw string content — alternative to `tableauFile` |
+| `tableauFileUpload` | file field | No | Multipart upload — alternative to `tableauFile` |
+| `smlDir` | `String` | Yes | SML repository of the AtScale model the reports should use |
+| `xmlaServer` | `String` | No | AtScale XMLA endpoint to point the reports at, e.g. https://<host>/engine/xmla; omit to keep each report's connection |
+| `modelName` | `String` | No | unique_name of the AtScale model; needed only when --sml-dir holds several |
+| `catalog` | `String` | No | Catalog (Initial Catalog / Tableau database) for the connection (default: the catalog's unique_name in --sml-dir) |
+| `cube` | `String` | No | Cube for the connection (default: the model's unique_name) |
+| `sourceModelFile` | `String` | No | SSAS Tabular model definition(s) the reports were built on (.bim, or a TMSL create / createOrReplace export): a file, a comma-separated list or a folder; maps display columns and hierarchy levels to source columns |
+| `sourceModelFileContent` | `String` | No | Raw string content — alternative to `sourceModelFile` |
+| `sourceModelFileUpload` | file field | No | Multipart upload — alternative to `sourceModelFile` |
+| `overrideFile` | `String` | No | Mapping CSV with target_entity / target_hierarchy / target_property filled in for fields to map by hand (a field mapping CSV or override-template.csv this operation writes) |
+| `overrideFileContent` | `String` | No | Raw string content — alternative to `overrideFile` |
+| `overrideFileUpload` | file field | No | Multipart upload — alternative to `overrideFile` |
+| `nameSource` | `String` | No | SML name written into Excel / Tableau MDX unique names: unique_name (default) or label |
+
+\* Required when neither the `Content` nor `Upload` variant is provided.
+
+**curl (JSON):**
+
+```bash
+curl -X POST http://localhost:4000/rest/rebind-tableau-to-atscale \
+  -H "Content-Type: application/json" \
+  -d '{
+      "tableauFileContent": "--- # inline YAML/file content",
+      "smlDir": "value",
+      "sourceModelFileContent": "--- # inline YAML/file content",
+      "overrideFileContent": "--- # inline YAML/file content"
+  }'
+```
+
+```bash
+# With file upload (multipart/form-data):
+curl -X POST http://localhost:4000/rest/rebind-tableau-to-atscale \
+  -F "tableauFileUpload=@/path/to/file" \
+  -F "sourceModelFileUpload=@/path/to/file" \
+  -F "smlDir=value"
+```
+
+---
+
+### `rebind-reports-to-atscale`
+
+[↑ Table of Contents](#table-of-contents)
+
+> Rebind a folder of existing SSAS reports (Power BI, Excel, Tableau) to an AtScale model in one run, with a summary and one override template for every unresolved field
+
+**Endpoint:** `POST /rest/rebind-reports-to-atscale`  |  **GraphQL:** `rebindReportsToAtscale`
+
+| Field (JSON key) | Type | Required | Description |
+|-----------------|------|----------|-------------|
+| `reports` | `String` | Yes | Reports to rebind: a folder (its .pbix, .xlsx, .xlsm, .twb and .twbx files), a file, or a comma-separated list |
+| `smlDir` | `String` | Yes | SML repository of the AtScale model the reports should use |
+| `xmlaServer` | `String` | No | AtScale XMLA endpoint to point the reports at, e.g. https://<host>/engine/xmla; omit to keep each report's connection |
+| `modelName` | `String` | No | unique_name of the AtScale model; needed only when --sml-dir holds several |
+| `catalog` | `String` | No | Catalog (Initial Catalog / Tableau database) for the connection (default: the catalog's unique_name in --sml-dir) |
+| `cube` | `String` | No | Cube for the connection (default: the model's unique_name) |
+| `sourceModelFile` | `String` | No | SSAS Tabular model definition(s) the reports were built on (.bim, or a TMSL create / createOrReplace export): a file, a comma-separated list or a folder; maps display columns and hierarchy levels to source columns |
+| `sourceModelFileContent` | `String` | No | Raw string content — alternative to `sourceModelFile` |
+| `sourceModelFileUpload` | file field | No | Multipart upload — alternative to `sourceModelFile` |
+| `overrideFile` | `String` | No | Mapping CSV with target_entity / target_hierarchy / target_property filled in for fields to map by hand (a field mapping CSV or override-template.csv this operation writes) |
+| `overrideFileContent` | `String` | No | Raw string content — alternative to `overrideFile` |
+| `overrideFileUpload` | file field | No | Multipart upload — alternative to `overrideFile` |
+| `powerbiNameSource` | `String` | No | SML name Power BI shows for dimensions, attributes and measures: label (default) or unique_name |
+| `mdxNameSource` | `String` | No | SML name written into Excel / Tableau MDX unique names: unique_name (default) or label |
+
+**curl (JSON):**
+
+```bash
+curl -X POST http://localhost:4000/rest/rebind-reports-to-atscale \
+  -H "Content-Type: application/json" \
+  -d '{
+      "reports": "value",
+      "smlDir": "value",
+      "sourceModelFileContent": "--- # inline YAML/file content",
+      "overrideFileContent": "--- # inline YAML/file content"
+  }'
+```
+
+```bash
+# With file upload (multipart/form-data):
+curl -X POST http://localhost:4000/rest/rebind-reports-to-atscale \
+  -F "sourceModelFileUpload=@/path/to/file" \
+  -F "overrideFileUpload=@/path/to/file" \
+  -F "reports=value" \
+  -F "smlDir=value"
 ```
 
 ---
@@ -1364,6 +1574,47 @@ curl -X POST http://localhost:4000/rest/generate-powerbi-from-namespace \
 curl -X POST http://localhost:4000/rest/generate-powerbi-from-namespace \
   -F "namespaceFileUpload=@/path/to/file" \
   -F "modelFileUpload=@/path/to/file"
+```
+
+---
+
+### `generate-reports-from-sml`
+
+[↑ Table of Contents](#table-of-contents)
+
+> Generate starter Excel, Power BI and Tableau reports and test queries from an SML model in one step, and check every output offline
+
+**Endpoint:** `POST /rest/generate-reports-from-sml`  |  **GraphQL:** `generateReportsFromSml`
+
+| Field (JSON key) | Type | Required | Description |
+|-----------------|------|----------|-------------|
+| `smlDir` | `String` | Yes | SML folder (contains catalog.yml, models/, metrics/, dimensions/, datasets/) |
+| `modelName` | `String` | No | Model label or unique_name (default: the first model) |
+| `tools` | `String` | No | Comma list of report tools to generate: excel, powerbi, tableau |
+| `connectionFile` | `String` | No | connections.yaml to embed in the reports (default: a placeholder pointing at atscale.example.com) |
+| `connectionFileContent` | `String` | No | Raw string content — alternative to `connectionFile` |
+| `connectionFileUpload` | file field | No | Multipart upload — alternative to `connectionFile` |
+| `connectionName` | `String` | No | Connection in the connections file to use |
+| `tableauVersion` | `String` | No | Target Tableau version: 2025 or 2024 |
+| `maxSuggestions` | `String` | No | Most worksheets the namespace suggests |
+| `minScore` | `String` | No | Lowest score (0-1) of a suggested worksheet |
+
+**curl (JSON):**
+
+```bash
+curl -X POST http://localhost:4000/rest/generate-reports-from-sml \
+  -H "Content-Type: application/json" \
+  -d '{
+      "smlDir": "value",
+      "connectionFileContent": "--- # inline YAML/file content"
+  }'
+```
+
+```bash
+# With file upload (multipart/form-data):
+curl -X POST http://localhost:4000/rest/generate-reports-from-sml \
+  -F "connectionFileUpload=@/path/to/file" \
+  -F "smlDir=value"
 ```
 
 ---

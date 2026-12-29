@@ -212,6 +212,7 @@ schema='Telemetry' server='class-i.training.my-account.com' username='admin' war
         namespace,
         functions,
       });
+      fs.mkdirSync(path.dirname(path.resolve(targetFile)), { recursive: true });
       fs.writeFileSync(targetFile, output, "utf8");
       this.logger.info(`Wrote Tableau workbook to ${targetFile}`);
     } catch (error) {
