@@ -3481,7 +3481,7 @@ input GenerateReportsFromSmlInput {
   smlDir: String!
   """Model label or unique_name (default: the first model)"""
   modelName: String
-  """Folder for every output (default: ./reports)"""
+  """Folder for every output (default: ./output/reports)"""
   outputDir: String
   """Comma list of report tools to generate: excel, powerbi, tableau"""
   tools: String

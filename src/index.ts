@@ -391,7 +391,7 @@ export async function rebindReportsToAtScale(p: RebindReportsToAtScaleParams, o:
 export type GenerateReportsFromSMLParams = {
   smlDir: DirInput;
   modelName?: string;
-  outputDir?: DirOutput;        // default: "reports"
+  outputDir?: DirOutput;        // default: "output/reports"
   tools?: string;               // default: "excel,powerbi,tableau"
   connectionFile?: FileInput;   // default: a placeholder pointing at atscale.example.com
   connectionName?: string;      // default: "atscale"
@@ -408,7 +408,7 @@ export async function generateReportsFromSML(p: GenerateReportsFromSMLParams, o:
   });
   try {
     await run("generate-reports-from-sml", Object.assign({
-      "output-dir": "reports",
+      "output-dir": "output/reports",
       tools: "excel,powerbi,tableau",
       "connection-name": "atscale",
       "tableau-version": "2025",

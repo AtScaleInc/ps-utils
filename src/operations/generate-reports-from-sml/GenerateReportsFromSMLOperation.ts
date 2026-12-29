@@ -14,14 +14,17 @@
  * measures. Results go to REPORTS_CHECK.md and reports-check.json in the output folder.
  *
  * Without --connection-file the reports point at a placeholder host (atscale.example.com), so the
- * output can be shared before the real host is known. Never put a password in a connections file
- * used here: the Excel workbook stores it.
+ * output can be shared before the real host is known. A connections file given is never copied into
+ * the output, and its passwords are left out of the reports: Excel asks for the password instead.
+ * Its server, user and token are still written into them.
  *
  * Usage:
  *   atscale-utils generate-reports-from-sml --sml-dir ./sml --output-dir ./output/reports
  */
 import fs from "fs";
+import os from "os";
 import path from "path";
+import yaml from "js-yaml";
 import JSZip from "jszip";
 import { Operation } from "../Operation.js";
 import { ParameterSet, StringParameter } from "../../Parameters.js";
@@ -42,7 +45,7 @@ class GenerateReportsFromSMLParamsSet extends ParameterSet {
   parameters = [
     new (class extends StringParameter { name = "sml-dir"; description = "SML folder (contains catalog.yml, models/, metrics/, dimensions/, datasets/)"; required = true; })(),
     new (class extends StringParameter { name = "model-name"; description = "Model label or unique_name (default: the first model)"; required = false; })(),
-    new (class extends StringParameter { name = "output-dir"; description = "Folder for every output (default: ./reports)"; required = false; defaultValue = "reports"; })(),
+    new (class extends StringParameter { name = "output-dir"; description = "Folder for every output (default: ./output/reports)"; required = false; defaultValue = "output/reports"; })(),
     new (class extends StringParameter {
       name = "tools"; description = "Comma list of report tools to generate: excel, powerbi, tableau"; required = false; defaultValue = "excel,powerbi,tableau";
       validate(value: string): void { parseTools(value); }
@@ -101,6 +104,16 @@ export function placeholderConnections(connectionName: string, catalog: string):
     "      user: report_user",
     "",
   ].join("\n");
+}
+
+/** A connections file's text with every password blanked, so none reaches a generated report. */
+export function withoutPasswords(connectionsYaml: string): string {
+  const strip = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(strip);
+    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, /^(password|pwd)$/i.test(k) ? "" : strip(x)]));
+    return v;
+  };
+  return yaml.dump(strip(yaml.load(connectionsYaml)));
 }
 
 /** catalog.yml label (or unique_name), used as the placeholder catalog. */
@@ -238,21 +251,29 @@ export class GenerateReportsFromSMLOperation extends Operation<Params> {
   }
 
   async run(params: Params): Promise<void> {
+    if (!params["connection-file"]) return this.generate(params);
+    // The generators read the connection from a file: give them a password-free one outside the output folder.
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ps-utils-reports-"));
+    try {
+      const file = path.join(tmp, "connections.yaml");
+      fs.writeFileSync(file, withoutPasswords(fs.readFileSync(path.resolve(params["connection-file"]), "utf8")), { encoding: "utf8", mode: 0o600 });
+      await this.generate(params, file);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
+  private async generate(params: Params, connectionFile?: string): Promise<void> {
     const smlDir = path.resolve(params["sml-dir"]);
     if (!fs.existsSync(smlDir)) throw new Error(`SML directory not found: ${smlDir}`);
-    const outDir = path.resolve(params["output-dir"] ?? "reports");
+    const outDir = path.resolve(params["output-dir"] ?? "output/reports");
     const tools = parseTools(params.tools);
     const connectionName = params["connection-name"] ?? "atscale";
     fs.mkdirSync(outDir, { recursive: true });
 
-    const connFile = path.join(outDir, "connections.yaml");
-    let connection: ReportsCheck["connection"] = "placeholder";
-    if (params["connection-file"]) {
-      fs.copyFileSync(path.resolve(params["connection-file"]), connFile);
-      connection = "file";
-    } else {
-      fs.writeFileSync(connFile, placeholderConnections(connectionName, catalogLabel(smlDir)), "utf8");
-    }
+    const connFile = connectionFile ?? path.join(outDir, "connections.yaml");
+    const connection: ReportsCheck["connection"] = connectionFile ? "file" : "placeholder";
+    if (!connectionFile) fs.writeFileSync(connFile, placeholderConnections(connectionName, catalogLabel(smlDir)), "utf8");
 
     const modelFile = path.join(outDir, "model.yaml");
     const namespaceFile = path.join(outDir, "namespace.yaml");
@@ -303,5 +324,6 @@ export class GenerateReportsFromSMLOperation extends Operation<Params> {
     const failedChecks = check.checks.filter((x) => !x.ok).length;
     this.logger.info(`GenerateReportsFromSML: ${check.checks.length - failedChecks}/${check.checks.length} report(s) passed the checks; ${failedSteps} step(s) failed. See ${path.join(outDir, "REPORTS_CHECK.md")}`);
     if (failedSteps) throw new Error(`${failedSteps} step(s) failed: ${check.steps.filter((x) => !x.ok).map((x) => x.step).join(", ")}`);
+    if (failedChecks) throw new Error(`${failedChecks} report(s) failed the checks: ${check.checks.filter((x) => !x.ok).map((x) => x.tool).join(", ")}. See ${path.join(outDir, "REPORTS_CHECK.md")}`);
   }
 }

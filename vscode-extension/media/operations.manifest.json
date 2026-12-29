@@ -373,11 +373,11 @@
         },
         {
           "name": "output-dir",
-          "description": "Folder for every output (default: ./reports)",
+          "description": "Folder for every output (default: ./output/reports)",
           "type": "string",
           "role": "output-dir",
           "required": false,
-          "default": "reports"
+          "default": "output/reports"
         },
         {
           "name": "tools",
@@ -1399,8 +1399,8 @@
         "folder"
       ],
       "targetParam": {
-        "file": "source-model-file",
-        "folder": "sml-dir"
+        "file": "reports",
+        "folder": "reports"
       },
       "params": [
         {

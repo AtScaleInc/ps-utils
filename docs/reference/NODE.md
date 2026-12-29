@@ -1367,7 +1367,7 @@ function generatePowerBIFromNamespace(
 
 [↑ Table of Contents](#table-of-contents)
 
-Generates starter Excel, Power BI and Tableau reports and test queries from an SML model in one step, and checks every output offline. Writes `REPORTS_CHECK.md` and `reports-check.json` in the output folder; fails if a step fails.
+Generates starter Excel, Power BI and Tableau reports and test queries from an SML model in one step, and checks every output offline. Writes `REPORTS_CHECK.md` and `reports-check.json` in the output folder; fails if a step or a check fails. Passwords in `connectionFile` are not written to the output.
 
 ```typescript
 import { generateReportsFromSML } from "@atscale-ps/ps-utils";
@@ -1389,7 +1389,7 @@ function generateReportsFromSML(
 |---|---|---|---|---|
 | `smlDir` | `DirInput` | Yes | | SML folder |
 | `modelName` | `string` | No | first model | Model label or `unique_name` |
-| `outputDir` | `DirOutput` | No | `"reports"` | Folder for every output |
+| `outputDir` | `DirOutput` | No | `"output/reports"` | Folder for every output |
 | `tools` | `string` | No | `"excel,powerbi,tableau"` | Report tools to generate |
 | `connectionFile` | `FileInput` | No | placeholder | Connections YAML; without it the reports point at `atscale.example.com` |
 | `connectionName` | `string` | No | `"atscale"` | Connection in the connections file |

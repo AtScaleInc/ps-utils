@@ -144,6 +144,7 @@ inputs:
       For analyze-powerbi-dax-gaps: directory for the gap report (required).
       For analyze-tableau-hive-gaps: directory for the gap report (required).
       For generate-dc-cube-from-sml: directory the Data Catalog Cube SML is written into (default: sml-dir).
+      For generate-reports-from-sml: folder for every report (default: output/reports).
     required: false
   schema:
     description: >
