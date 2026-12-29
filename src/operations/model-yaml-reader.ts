@@ -41,6 +41,9 @@ export function toAggType(agg: string): AggregationType {
     "distinct count estimate": "DISTINCT_COUNT_ESTIMATE",
     distinct_count_estimate:   "DISTINCT_COUNT_ESTIMATE",
     distinctcountestimate:     "DISTINCT_COUNT_ESTIMATE",
+    countd:                    "DISTINCT_COUNT_ESTIMATE",
+    // No type of their own here; like an average, they cannot be added up, so never SUM.
+    std: "AVG", var: "AVG", median: "AVG",
   };
   return map[agg?.toLowerCase()] ?? "SUM";
 }
