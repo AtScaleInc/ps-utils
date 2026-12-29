@@ -150,6 +150,10 @@ flowchart LR
     - [`generate-sml-from-bundle`](#generate-sml-from-bundle)
     - [`generate-sml-from-tabular`](#generate-sml-from-tabular)
     - [`analyze-powerbi-dax-gaps`](#analyze-powerbi-dax-gaps)
+    - [`rebind-powerbi-to-atscale`](#rebind-powerbi-to-atscale)
+    - [`rebind-excel-to-atscale`](#rebind-excel-to-atscale)
+    - [`rebind-tableau-to-atscale`](#rebind-tableau-to-atscale)
+    - [`rebind-reports-to-atscale`](#rebind-reports-to-atscale)
     - [`analyze-tableau-hive-gaps`](#analyze-tableau-hive-gaps)
     - [`generate-sml-from-ssas-multidimensional`](#generate-sml-from-ssas-multidimensional)
     - [`generate-report-from-xml`](#generate-report-from-xml)
@@ -173,6 +177,7 @@ flowchart LR
     - [`generate-tableau-from-namespace`](#generate-tableau-from-namespace)
     - [`generate-excel-from-namespace`](#generate-excel-from-namespace)
     - [`generate-powerbi-from-namespace`](#generate-powerbi-from-namespace)
+    - [`generate-reports-from-sml`](#generate-reports-from-sml)
     - [`generate-notebook-from-connection`](#generate-notebook-from-connection)
   - Testing / Query Processing
     - [`generate-queries-from-sml`](#generate-queries-from-sml)
@@ -603,6 +608,146 @@ Analyses a Power BI `.pbix` and reports which of its report-scoped DAX measures 
 | `output-dir` | Yes | | Directory for the gap report |
 
 **Output:** `PBIX_GAP_REPORT.md` (for people), plus `.json` and `.csv` versions for tooling, in `output-dir`.
+
+---
+
+### `rebind-powerbi-to-atscale`
+
+[↑ Table of Contents](#table-of-contents)
+
+Moves a live-connected Power BI report from an SSAS Tabular model to an AtScale model: points the connection at AtScale and renames every field reference to the AtScale attribute or measure that holds the same data. See the [README section](../../README.md#rebind-powerbi-to-atscale) for how fields are matched.
+
+#### Using the composite action
+
+```yaml
+- uses: actions/checkout@v4
+
+- uses: AtScaleInc/ps-utils@v1
+  with:
+    operation: rebind-powerbi-to-atscale
+    pbix-file: reports/sales-overview.pbix
+    sml-dir: sml
+    xmla-server: https://atscale.example.com/engine/xmla
+    source-model-file: ssas/Sales.bim
+```
+
+| Input | Required | Default | Description |
+|---|---|---|---|
+| `pbix-file` | Yes | | Live-connected `.pbix` to rebind |
+| `sml-dir` | Yes | | SML repository of the target model |
+| `xmla-server` | No | | AtScale XMLA endpoint for the report's Data Source; omit to keep the report's connection |
+| `model-name` | No | | Model `unique_name`, when the repository holds several |
+| `catalog` | No | catalog `unique_name` | Initial Catalog |
+| `cube` | No | model `unique_name` | Cube |
+| `powerbi-connection-type` | No | `analysisServicesDatabaseLive` | Or `atScaleDatabaseLive` |
+| `source-model-file` | No | | SSAS model definition(s) the report was built on: a file, a comma-separated list or a folder |
+| `override-file` | No | | Mapping CSV with hand-filled targets |
+| `measure-entity` | No | `CubeMeasures` | Entity holding the measures |
+| `name-source` | No | `label` | `label` or `unique_name` |
+| `level-binding` | No | `hierarchy` | `hierarchy` or `column` |
+| `output-file` | No | `<name> (AtScale).pbix` | Rebound report |
+| `mapping-output-file` | No | `<name> - field mapping.csv` | Field mapping |
+| `report-output-file` | No | `<name> - rebinding report.md` | Before-vs-after report |
+
+**Output:** the rebound `.pbix`, the field mapping CSV and the before-vs-after Markdown report.
+
+---
+
+### `rebind-excel-to-atscale`
+
+[↑ Table of Contents](#table-of-contents)
+
+Moves an Excel workbook connected to SSAS (PivotTables, slicers, timelines, cube formulas) onto an AtScale model: renames every MDX name to the AtScale dimension, hierarchy, level or measure that holds the same data and points the connection at AtScale. See the [README section](../../README.md#rebind-excel-to-atscale).
+
+#### Using the composite action
+
+```yaml
+- uses: actions/checkout@v4
+
+- uses: AtScaleInc/ps-utils@v1
+  with:
+    operation: rebind-excel-to-atscale
+    excel-file: reports/sales-pivot.xlsx
+    sml-dir: sml
+    xmla-server: https://atscale.example.com/engine/xmla
+    source-model-file: ssas/Sales.bim
+```
+
+| Input | Required | Default | Description |
+|---|---|---|---|
+| `excel-file` | Yes | | Workbook (`.xlsx` / `.xlsm`) connected to SSAS |
+| `sml-dir` | Yes | | SML repository of the target model |
+| `xmla-server` | No | | AtScale XMLA endpoint; omit to keep the workbook's connection |
+| `model-name` | No | | Model `unique_name`, when the repository holds several |
+| `catalog` | No | catalog `unique_name` | Initial Catalog |
+| `cube` | No | model `unique_name` | Cube |
+| `source-model-file` | No | | SSAS model definition(s): a file, a comma-separated list or a folder |
+| `override-file` | No | | Mapping CSV with hand-filled targets |
+| `mdx-name-source` | No | `unique_name` | SML name written into MDX names: `unique_name` or `label` |
+| `output-file` | No | `<name> (AtScale).xlsx` | Rebound workbook |
+| `mapping-output-file` | No | `<name> - field mapping.csv` | Field mapping |
+| `report-output-file` | No | `<name> - rebinding report.md` | Report |
+
+**Output:** the rebound workbook, the field mapping CSV and the Markdown report.
+
+---
+
+### `rebind-tableau-to-atscale`
+
+[↑ Table of Contents](#table-of-contents)
+
+Moves a Tableau workbook whose data sources connect to SSAS (`msolap`) onto an AtScale model: data sources, shelves and filters are renamed and the connection's server, database and cube point at AtScale. See the [README section](../../README.md#rebind-tableau-to-atscale).
+
+#### Using the composite action
+
+```yaml
+- uses: actions/checkout@v4
+
+- uses: AtScaleInc/ps-utils@v1
+  with:
+    operation: rebind-tableau-to-atscale
+    tableau-file: reports/sales.twbx
+    sml-dir: sml
+    xmla-server: https://atscale.example.com/engine/xmla
+```
+
+Inputs are those of [`rebind-excel-to-atscale`](#rebind-excel-to-atscale) with `tableau-file` (a `.twb` or `.twbx`) in place of `excel-file`.
+
+**Output:** the rebound `.twb` / `.twbx`, the field mapping CSV and the Markdown report.
+
+---
+
+### `rebind-reports-to-atscale`
+
+[↑ Table of Contents](#table-of-contents)
+
+Rebinds every Power BI, Excel and Tableau report in a folder from SSAS to one AtScale model and summarizes the result. See the [README section](../../README.md#rebind-reports-to-atscale).
+
+#### Using the composite action
+
+```yaml
+- uses: actions/checkout@v4
+
+- uses: AtScaleInc/ps-utils@v1
+  with:
+    operation: rebind-reports-to-atscale
+    reports: reports
+    sml-dir: sml
+    source-model-file: ssas
+    xmla-server: https://atscale.example.com/engine/xmla
+    output-dir: output/rebound
+```
+
+| Input | Required | Default | Description |
+|---|---|---|---|
+| `reports` | Yes | | A folder, a file, or a comma-separated list of reports |
+| `sml-dir` | Yes | | SML repository of the target model |
+| `xmla-server`, `model-name`, `catalog`, `cube`, `source-model-file`, `override-file` | No | | As in `rebind-excel-to-atscale`, applied to every report |
+| `name-source` | No | `label` | SML name Power BI shows |
+| `mdx-name-source` | No | `unique_name` | SML name written into Excel / Tableau MDX names |
+| `output-dir` | No | `atscale` beside the first input | Folder for the results |
+
+**Output:** a folder per report with its rebound file, field mapping and report; `REBIND_SUMMARY.md`; `override-template.csv` with each distinct unresolved field once; `rebind-summary.json`.
 
 ---
 
@@ -1457,6 +1602,40 @@ The output is written to `output/<target-folder>/` and can be opened directly in
 | `model-file` | No | `model.yaml` | Path to the model YAML |
 | `aliases-file` | No | | Path to an optional column aliases YAML |
 | `target-folder` | No | `powerbi` | Report folder name (written under `output/`) |
+
+---
+
+### `generate-reports-from-sml`
+
+[↑ Table of Contents](#table-of-contents)
+
+Generates starter Excel, Power BI and Tableau reports and test queries from an SML model in one step, and checks every output offline (Excel parts well-formed, Power BI JSON valid, Tableau measures numeric). See the [README section](../../README.md#generate-reports-from-sml).
+
+#### Using the composite action
+
+```yaml
+- uses: actions/checkout@v4
+
+- uses: AtScaleInc/ps-utils@v1
+  with:
+    operation: generate-reports-from-sml
+    sml-dir: sml
+    output-dir: output/reports
+```
+
+| Input | Required | Default | Description |
+|---|---|---|---|
+| `sml-dir` | Yes | | SML folder |
+| `model-name` | No | first model | Model label or `unique_name` |
+| `output-dir` | No | `output/reports` | Folder for every output |
+| `tools` | No | `excel,powerbi,tableau` | Report tools to generate |
+| `connection-file` | No | placeholder | Connections YAML (store as a secret); without it the reports point at `atscale.example.com` |
+| `connection-name` | No | `atscale` | Connection in the connections file |
+| `tableau-version` | No | `2025` | `2025` or `2024` |
+| `max-suggestions` | No | `25` | Most worksheets suggested |
+| `min-score` | No | `0.5` | Lowest score of a suggested worksheet |
+
+**Output:** the model and namespace YAML (and the placeholder connection, when no `connection-file` is given), `excel/`, `powerbi/`, `tableau/`, `queries/`, and `REPORTS_CHECK.md` / `reports-check.json` with each step and check. The step fails if any check fails. Passwords in `connection-file` are not written to the output.
 
 ---
 

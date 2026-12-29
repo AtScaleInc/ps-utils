@@ -84,6 +84,12 @@ const SETTINGS_PARAMS: Record<string, string> = {
 // would appear on file right-clicks instead of folder right-clicks.
 const SETTINGS_FILE_PARAMS = new Set(["connection-file", "sml-config-file"]);
 
+// Operations whose operand is a plain string because it takes a file, a folder or a list:
+// the parameter's name gives it no role, so the right-click target is named here.
+const TARGET_PARAMS: Record<string, { file: string; folder: string }> = {
+  "rebind-reports-to-atscale": { file: "reports", folder: "reports" },
+};
+
 // ──────────────────────────────────────────────────────────────────────────────
 // Classification helpers
 // ──────────────────────────────────────────────────────────────────────────────
@@ -145,7 +151,7 @@ for (const op of registry.list()) {
     description: op.description,
     group,
     contexts,
-    targetParam: { file: firstGenuineInput?.name, folder: folderTarget },
+    targetParam: TARGET_PARAMS[op.name] ?? { file: firstGenuineInput?.name, folder: folderTarget },
     params,
   };
 }

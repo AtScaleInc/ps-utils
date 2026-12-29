@@ -91,6 +91,10 @@ The `inputDirs` parameter normally takes a comma-separated string of paths. When
   - [`generateSMLFromBundle`](#generatesmlfrombundle)
   - [`generateSMLFromTabular`](#generatesmlfromtabular)
   - [`analyzePowerBIDaxGaps`](#analyzepowerbidaxgaps)
+  - [`rebindPowerBIToAtScale`](#rebindpowerbitoatscale)
+  - [`rebindExcelToAtScale`](#rebindexceltoatscale)
+  - [`rebindTableauToAtScale`](#rebindtableautoatscale)
+  - [`rebindReportsToAtScale`](#rebindreportstoatscale)
   - [`analyzeTableauHiveGaps`](#analyzetableauhivegaps)
   - [`generateSMLFromSsasMultidimensional`](#generatesmlfromssasmultidimensional)
   - [`generateReportFromXML`](#generatereportfromxml)
@@ -114,6 +118,7 @@ The `inputDirs` parameter normally takes a comma-separated string of paths. When
   - [`generateTableauFromNamespace`](#generatetableaufromnamespace)
   - [`generateExcelFromNamespace`](#generateexcelfromnamespace)
   - [`generatePowerBIFromNamespace`](#generatepowerbifromnamespace)
+  - [`generateReportsFromSML`](#generatereportsfromsml)
   - [`generateNotebookFromConnection`](#generatenotebookfromconnection)
 - [Testing / Query Processing](#testing--query-processing)
   - [`generateQueriesFromSML`](#generatequeriesfromsml)
@@ -472,7 +477,7 @@ function generateSMLFromTabular(
 
 | Key | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `xmlaFile` | `FileInput` | Yes | | Path to the TMSL/XMLA export, or a `Readable` of its contents |
+| `xmlaFile` | `FileInput` | Yes | | Path to the TMSL/XMLA export (`createOrReplace` / `create`) or `.bim`, or a `Readable` of its contents |
 | `warehouse` | `"Snowflake" \| "Databricks" \| "BigQuery" \| "Postgres"` | Yes | | Target warehouse dialect |
 | `database` | `string` | Yes | | Primary connection database/catalog name |
 | `schema` | `string` | Yes | | Primary connection schema name |
@@ -511,6 +516,171 @@ function analyzePowerBIDaxGaps(
 |---|---|---|---|---|
 | `pbixFile` | `FileInput` | Yes | | Path to the `.pbix` file, or a `Readable` of its contents |
 | `outputDir` | `DirOutput` | Yes | | Directory where the gap report will be written, or a `Writable` to receive a ZIP |
+
+---
+
+### `rebindPowerBIToAtScale`
+
+[↑ Table of Contents](#table-of-contents)
+
+Moves a live-connected Power BI report from an SSAS Tabular model to an AtScale model: points the connection at AtScale and renames every field reference to the AtScale attribute or measure that holds the same data. Writes the rebound `.pbix`, a field mapping CSV and a before-vs-after report.
+
+```typescript
+import { rebindPowerBIToAtScale } from "@atscale-ps/ps-utils";
+
+await rebindPowerBIToAtScale({
+  pbixFile:        "./Sales Overview.pbix",
+  smlDir:          "./sml",
+  xmlaServer:      "https://atscale.example.com/engine/xmla",
+  sourceModelFile: "./Sales.bim",
+});
+```
+
+```typescript
+function rebindPowerBIToAtScale(
+  params: RebindPowerBIToAtScaleParams,
+  options?: LibraryOptions
+): Promise<void>
+```
+
+| Key | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `pbixFile` | `FileInput` | Yes | | Live-connected `.pbix` to rebind |
+| `smlDir` | `DirInput` | Yes | | SML repository of the target model |
+| `xmlaServer` | `string` | No | | AtScale XMLA endpoint for the report's Data Source; omit to keep the report's connection |
+| `modelName` | `string` | No | | Model `unique_name`, when the repository holds several |
+| `catalog` | `string` | No | catalog `unique_name` | Initial Catalog |
+| `cube` | `string` | No | model `unique_name` | Cube |
+| `powerbiConnectionType` | `string` | No | `"analysisServicesDatabaseLive"` | Or `"atScaleDatabaseLive"` |
+| `sourceModelFile` | `FileInput` | No | | SSAS model definition(s) the report was built on: a file, a comma-separated list or a folder of `.bim` / TMSL exports |
+| `overrideFile` | `FileInput` | No | | Mapping CSV with hand-filled targets |
+| `measureEntity` | `string` | No | `"CubeMeasures"` | Entity holding the measures |
+| `nameSource` | `string` | No | `"label"` | `"label"` or `"unique_name"` |
+| `levelBinding` | `string` | No | `"hierarchy"` | `"hierarchy"` or `"column"`: how Power BI shows level attributes |
+| `outputFile` | `string` | No | `<name> (AtScale).pbix` | Rebound report |
+| `mappingOutputFile` | `string` | No | `<name> - field mapping.csv` | Field mapping |
+| `reportOutputFile` | `string` | No | `<name> - rebinding report.md` | Before-vs-after report |
+
+---
+
+### `rebindExcelToAtScale`
+
+[↑ Table of Contents](#table-of-contents)
+
+Moves an Excel workbook connected to SSAS onto an AtScale model: renames every MDX name in its PivotTables, slicers, timelines, cube formulas and charts to the AtScale dimension, hierarchy, level or measure that holds the same data, and points the connection at AtScale. Writes the rebound workbook, a field mapping CSV and a report.
+
+```typescript
+import { rebindExcelToAtScale } from "@atscale-ps/ps-utils";
+
+await rebindExcelToAtScale({
+  excelFile:       "./Sales Pivot.xlsx",
+  smlDir:          "./sml",
+  xmlaServer:      "https://atscale.example.com/engine/xmla",
+  sourceModelFile: "./Sales.bim",
+});
+```
+
+```typescript
+function rebindExcelToAtScale(
+  params: RebindExcelToAtScaleParams,
+  options?: LibraryOptions
+): Promise<void>
+```
+
+| Key | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `excelFile` | `FileInput` | Yes | | Workbook (`.xlsx` / `.xlsm`) connected to SSAS |
+| `smlDir` | `DirInput` | Yes | | SML repository of the target model |
+| `xmlaServer` | `string` | No | | AtScale XMLA endpoint; omit to keep the connection |
+| `modelName` | `string` | No | | Model `unique_name`, when the repository holds several |
+| `catalog` | `string` | No | catalog `unique_name` | Initial Catalog |
+| `cube` | `string` | No | model `unique_name` | Cube |
+| `sourceModelFile` | `string` | No | | SSAS model definition(s): a file, a comma-separated list or a folder |
+| `overrideFile` | `FileInput` | No | | Mapping CSV with hand-filled targets |
+| `nameSource` | `string` | No | `"unique_name"` | SML name written into MDX names: `"unique_name"` or `"label"` |
+| `outputFile` | `string` | No | `<name> (AtScale).<ext>` | Rebound workbook |
+| `mappingOutputFile` | `string` | No | `<name> - field mapping.csv` | Field mapping |
+| `reportOutputFile` | `string` | No | `<name> - rebinding report.md` | Report |
+
+---
+
+### `rebindTableauToAtScale`
+
+[↑ Table of Contents](#table-of-contents)
+
+Moves a Tableau workbook (`.twb` / `.twbx`) whose data sources connect to SSAS (`msolap`) onto an AtScale model: data sources, shelves and filters are renamed and the connection's server, database and cube point at AtScale.
+
+```typescript
+import { rebindTableauToAtScale } from "@atscale-ps/ps-utils";
+
+await rebindTableauToAtScale({
+  tableauFile: "./Sales.twbx",
+  smlDir:      "./sml",
+  xmlaServer:  "https://atscale.example.com/engine/xmla",
+});
+```
+
+```typescript
+function rebindTableauToAtScale(
+  params: RebindTableauToAtScaleParams,
+  options?: LibraryOptions
+): Promise<void>
+```
+
+| Key | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `tableauFile` | `FileInput` | Yes | | Workbook (`.twb` / `.twbx`) with SSAS data sources |
+| `smlDir` | `DirInput` | Yes | | SML repository of the target model |
+| `xmlaServer` | `string` | No | | AtScale XMLA endpoint; omit to keep the connection |
+| `modelName` | `string` | No | | Model `unique_name`, when the repository holds several |
+| `catalog` | `string` | No | catalog `unique_name` | Initial Catalog |
+| `cube` | `string` | No | model `unique_name` | Cube |
+| `sourceModelFile` | `string` | No | | SSAS model definition(s): a file, a comma-separated list or a folder |
+| `overrideFile` | `FileInput` | No | | Mapping CSV with hand-filled targets |
+| `nameSource` | `string` | No | `"unique_name"` | SML name written into MDX names: `"unique_name"` or `"label"` |
+| `outputFile` | `string` | No | `<name> (AtScale).<ext>` | Rebound workbook |
+| `mappingOutputFile` | `string` | No | `<name> - field mapping.csv` | Field mapping |
+| `reportOutputFile` | `string` | No | `<name> - rebinding report.md` | Report |
+
+---
+
+### `rebindReportsToAtScale`
+
+[↑ Table of Contents](#table-of-contents)
+
+Rebinds every Power BI, Excel and Tableau report in a folder from SSAS to one AtScale model and writes `REBIND_SUMMARY.md`, `override-template.csv` and `rebind-summary.json` beside the rebound reports.
+
+```typescript
+import { rebindReportsToAtScale } from "@atscale-ps/ps-utils";
+
+await rebindReportsToAtScale({
+  reports:         "./reports",
+  smlDir:          "./sml",
+  sourceModelFile: "./source-models",
+  outputDir:       "./output/rebound",
+});
+```
+
+```typescript
+function rebindReportsToAtScale(
+  params: RebindReportsToAtScaleParams,
+  options?: LibraryOptions
+): Promise<void>
+```
+
+| Key | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `reports` | `string` | Yes | | A folder, a file, or a comma-separated list of reports |
+| `smlDir` | `DirInput` | Yes | | SML repository of the target model |
+| `xmlaServer` | `string` | No | | AtScale XMLA endpoint; omit to keep the connection |
+| `modelName` | `string` | No | | Model `unique_name`, when the repository holds several |
+| `catalog` | `string` | No | catalog `unique_name` | Initial Catalog |
+| `cube` | `string` | No | model `unique_name` | Cube |
+| `sourceModelFile` | `string` | No | | SSAS model definition(s): a file, a comma-separated list or a folder |
+| `overrideFile` | `FileInput` | No | | Mapping CSV with hand-filled targets |
+| `powerbiNameSource` | `string` | No | `"label"` | SML name Power BI shows |
+| `mdxNameSource` | `string` | No | `"unique_name"` | SML name written into Excel / Tableau MDX names |
+| `outputDir` | `string` | No | `atscale` beside the first input | Folder for the results |
 
 ---
 
@@ -1190,6 +1360,42 @@ function generatePowerBIFromNamespace(
 | `targetFolder` | `DirOutput` | No | `"powerbi"` | Output folder for the Power BI project, or a `Writable` to receive it as a ZIP archive |
 | `connectionName` | `string` | No | `"default"` | Connection name |
 | `aliasesFile` | `FileInput` | No | | Optional aliases YAML path, or a `Readable` of its contents |
+
+---
+
+### `generateReportsFromSML`
+
+[↑ Table of Contents](#table-of-contents)
+
+Generates starter Excel, Power BI and Tableau reports and test queries from an SML model in one step, and checks every output offline. Writes `REPORTS_CHECK.md` and `reports-check.json` in the output folder; fails if a step or a check fails. Passwords in `connectionFile` are not written to the output.
+
+```typescript
+import { generateReportsFromSML } from "@atscale-ps/ps-utils";
+
+await generateReportsFromSML({
+  smlDir:    "./sml",
+  outputDir: "./output/reports",
+});
+```
+
+```typescript
+function generateReportsFromSML(
+  params: GenerateReportsFromSMLParams,
+  options?: LibraryOptions
+): Promise<void>
+```
+
+| Key | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `smlDir` | `DirInput` | Yes | | SML folder |
+| `modelName` | `string` | No | first model | Model label or `unique_name` |
+| `outputDir` | `DirOutput` | No | `"output/reports"` | Folder for every output |
+| `tools` | `string` | No | `"excel,powerbi,tableau"` | Report tools to generate |
+| `connectionFile` | `FileInput` | No | placeholder | Connections YAML; without it the reports point at `atscale.example.com` |
+| `connectionName` | `string` | No | `"atscale"` | Connection in the connections file |
+| `tableauVersion` | `string` | No | `"2025"` | `"2025"` or `"2024"` |
+| `maxSuggestions` | `string` | No | `"25"` | Most worksheets suggested |
+| `minScore` | `string` | No | `"0.5"` | Lowest score of a suggested worksheet |
 
 ---
 

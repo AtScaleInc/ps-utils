@@ -12,6 +12,11 @@ import { GenerateSMLFromXMLOperation } from "./generate-sml-from-xml/GenerateSML
 import { GenerateSMLFromBundleOperation } from "./generate-sml-from-bundle/GenerateSMLFromBundleOperation.js";
 import { GenerateSMLFromTabularOperation } from "./generate-sml-from-tabular/GenerateSMLFromTabularOperation.js";
 import { AnalyzePowerBIDaxGapsOperation } from "./analyze-powerbi-dax-gaps/AnalyzePowerBIDaxGapsOperation.js";
+import { RebindPowerBIToAtScaleOperation } from "./rebind-powerbi-to-atscale/RebindPowerBIToAtScaleOperation.js";
+import { RebindExcelToAtScaleOperation } from "./rebind-excel-to-atscale/RebindExcelToAtScaleOperation.js";
+import { RebindTableauToAtScaleOperation } from "./rebind-tableau-to-atscale/RebindTableauToAtScaleOperation.js";
+import { GenerateReportsFromSMLOperation } from "./generate-reports-from-sml/GenerateReportsFromSMLOperation.js";
+import { RebindReportsToAtScaleOperation } from "./rebind-reports-to-atscale/RebindReportsToAtScaleOperation.js";
 import { AnalyzeTableauHiveGapsOperation } from "./analyze-tableau-hive-gaps/AnalyzeTableauHiveGapsOperation.js";
 import { GenerateSMLFromSsasMultidimensionalOperation } from "./generate-sml-from-ssas-multidimensional/GenerateSMLFromSsasMultidimensionalOperation.js";
 import { GenerateReportFromXMLOperation } from "./generate-report-from-xml/GenerateReportFromXMLOperation.js";
@@ -74,6 +79,7 @@ export async function buildRegistry(
   registry.register(new GeneratePowerBIFromNamespaceOperation(services, logger));
   registry.register(new GenerateNotebookFromConnectionOperation(services, logger));
   registry.register(new GenerateTableauFromNamespaceOperation(services, logger));
+  registry.register(new GenerateReportsFromSMLOperation(services, logger));
   registry.register(new EchoConnectionMetaDataOperation(services, logger));
   registry.register(new GenerateSMLFromConnectionOperation(services, logger));
   registry.register(new GenerateSMLFromDDLOperation(services, logger));
@@ -81,6 +87,10 @@ export async function buildRegistry(
   registry.register(new GenerateSMLFromBundleOperation(services, logger));
   registry.register(new GenerateSMLFromTabularOperation(services, logger));
   registry.register(new AnalyzePowerBIDaxGapsOperation(services, logger));
+  registry.register(new RebindPowerBIToAtScaleOperation(services, logger));
+  registry.register(new RebindExcelToAtScaleOperation(services, logger));
+  registry.register(new RebindTableauToAtScaleOperation(services, logger));
+  registry.register(new RebindReportsToAtScaleOperation(services, logger));
   registry.register(new AnalyzeTableauHiveGapsOperation(services, logger));
   registry.register(new GenerateSMLFromSsasMultidimensionalOperation(services, logger));
   registry.register(new GenerateReportFromXMLOperation(services, logger));

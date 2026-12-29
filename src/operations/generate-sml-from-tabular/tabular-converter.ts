@@ -121,6 +121,26 @@ export type TmslDocument = {
   };
 };
 
+/**
+ * Accept every shape an SSAS Tabular model definition comes in and return the createOrReplace form
+ * the converter reads: a TMSL `createOrReplace` or `create` export, or a bare model (.bim, with or
+ * without a database wrapper). Missing tables / relationships become empty lists.
+ */
+export function normalizeTmsl(raw: any, warn: (message: string) => void = () => {}): TmslDocument {
+  const db = raw?.createOrReplace?.database ?? raw?.create?.database ?? (raw?.model ? raw : raw?.database);
+  const model = db?.model ?? (Array.isArray(raw?.tables) ? raw : undefined);
+  if (!model) throw new Error("Not an SSAS Tabular model definition: expected a TMSL createOrReplace / create export or a .bim with a model");
+  // A hierarchy with no levels has nothing to convert, and the converter needs at least one level
+  // per hierarchy: leave it out and say so.
+  const tables = (model.tables ?? []).map((t: any) => {
+    if (!Array.isArray(t?.hierarchies)) return t;
+    const kept = t.hierarchies.filter((h: any) => Array.isArray(h?.levels) && h.levels.length > 0);
+    for (const h of t.hierarchies) if (!kept.includes(h)) warn(`Hierarchy "${h?.name}" of table "${t.name}" has no levels and was left out`);
+    return { ...t, hierarchies: kept };
+  });
+  return { createOrReplace: { database: { ...db, model: { ...model, tables, relationships: model.relationships ?? [] } } } } as TmslDocument;
+}
+
 // ============================================================
 // Converter options / result
 // ============================================================
