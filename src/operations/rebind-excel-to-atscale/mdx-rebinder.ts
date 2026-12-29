@@ -13,8 +13,11 @@
  * wherever it occurs, then each rewritten part is checked to still be well-formed XML.
  */
 import JSZip from "jszip";
+import { normalizePivotCache } from "./pivot-cache.js";
+import { attr, escapeXml, setAttr, unescapeXml } from "./xml-text.js";
 import {
   readSml,
+  redactConnection,
   resolveField,
   type AtScaleTargets,
   type RebindOptions,
@@ -130,9 +133,9 @@ export function resolveMdxNames(
       else if (tg.kind === "column") base = form === "attribute" ? mdxName(tg.entity, tg.property) : mdxName(tg.entity, tg.property, tg.property);
       else {
         const pos = levelPos.get(`${tg.entity}|${tg.hierarchy}|${tg.property}`);
-        if (form === "attribute") {
+        if (form === "attribute" || form === "hierarchy") {
           base = mdxName(tg.entity, tg.hierarchy!);
-          if (pos && pos.index > 1) r.warnings = [...r.warnings, `now the hierarchy ${tg.hierarchy}, which starts at level ${pos.first}; the report used level ${tg.property} (level ${pos.index}): pick that level in the field list`];
+          if (form === "attribute" && pos && pos.index > 1) r.warnings = [...r.warnings, `now the hierarchy ${tg.hierarchy}, which starts at level ${pos.first}; the report used level ${tg.property} (level ${pos.index}): pick that level in the field list`];
         } else base = mdxName(tg.entity, tg.hierarchy!, tg.property);
       }
       r.targetName = member.length ? `${base}.${memberSuffix(member)}` : base;
@@ -149,10 +152,6 @@ export function resolveMdxNames(
 /** An MDX name chain as it appears in XML text (`&` may be `&amp;`). */
 const PART = String.raw`(?:&amp;|&)?\[(?:[^\]\n]|\]\])*\]`;
 const NAME_RE = new RegExp(`${PART}(?:\\.${PART})+`, "g");
-const unescapeXml = (s: string): string =>
-  s.replace(/&(amp|lt|gt|quot|apos|#(\d+)|#x([0-9a-f]+));/gi, (_, e, d, h) =>
-    d ? String.fromCodePoint(Number(d)) : h ? String.fromCodePoint(parseInt(h, 16)) : ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" } as Record<string, string>)[e.toLowerCase()]);
-const escapeXml = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 
 /** Names in an XML text; with `prefixes`, a leading part naming a Tableau data source is split off. */
 function namesIn(text: string, prefixes: Set<string>): { raw: string; prefix: string; name: string }[] {
@@ -217,6 +216,8 @@ export type MdxRebindResult = {
   /** Mapped SSAS names still in the output (should be empty) and parts that are no longer well-formed XML. */
   leftover: string[];
   invalidXml: string[];
+  /** Fields a pivot uses together that became one AtScale hierarchy: the pivot has to be rebuilt by hand. */
+  conflicts: string[];
 };
 
 const EXCEL_PARTS = /^xl\/(workbook\.xml|pivotCache\/.+\.xml|pivotTables\/.+\.xml|slicerCaches\/.+\.xml|timelineCaches\/.+\.xml|worksheets\/sheet\d+\.xml|charts\/chart\d+\.xml)$/;
@@ -224,14 +225,6 @@ const EXCEL_PARTS = /^xl\/(workbook\.xml|pivotCache\/.+\.xml|pivotTables\/.+\.xm
 function excelPlace(part: string): string {
   const m = /^xl\/(\w+)\//.exec(part) ?? /^xl\/(\w+)\.xml$/.exec(part);
   return ({ pivotCache: "pivot cache", pivotTables: "pivot table", slicerCaches: "slicer", timelineCaches: "timeline", worksheets: "sheet formulas", charts: "chart", workbook: "workbook" } as Record<string, string>)[m?.[1] ?? ""] ?? part;
-}
-
-function attr(tag: string, name: string): string | undefined {
-  const m = new RegExp(`\\b${name}=(["'])([^"']*)\\1`).exec(tag);
-  return m ? unescapeXml(m[2]) : undefined;
-}
-function setAttr(tag: string, name: string, value: string): string {
-  return tag.replace(new RegExp(`(\\b${name}=)(["'])[^"']*\\2`), (_, a, q) => `${a}${q}${escapeXml(value)}${q}`);
 }
 
 async function rewriteParts(
@@ -268,12 +261,30 @@ export async function rebindExcel(
     const db = /<dbPr\b[^>]*>/.exec(m[0])?.[0] ?? "";
     return { name: attr(m[0], "name") ?? "?", connection: attr(db, "connection") ?? "", cube: attr(db, "command") ?? "" };
   }).filter((c) => /msolap/i.test(c.connection));
-  const empty: MdxRebindResult = { kind: "excel", olap: false, connectionsBefore, resolutions: [], usedIn: new Map(), leftover: [], invalidXml: [] };
+  const empty: MdxRebindResult = { kind: "excel", olap: false, connectionsBefore, resolutions: [], usedIn: new Map(), leftover: [], invalidXml: [], conflicts: [] };
   if (!connectionsBefore.length) return { output: bytes, result: empty };
 
   const parts = new Map<string, string>();
   for (const f of Object.values(zip.files)) if (!f.dir && EXCEL_PARTS.test(f.name)) parts.set(f.name, await f.async("string"));
   const r = await rewriteParts(parts, excelPlace, new Set(), targets, opts, levelPos, sourceColumns, overrides);
+
+  // Pivot caches refer to hierarchies by position: drop the repeats the renames made, in step with their pivot tables.
+  const conflicts: string[] = [];
+  const cacheOf = new Map<string, string>();
+  for (const f of Object.values(zip.files)) {
+    const m = /^xl\/pivotTables\/_rels\/(.+\.xml)\.rels$/.exec(f.name);
+    const cache = m && /pivotCacheDefinition\d+\.xml/.exec(await f.async("string"))?.[0];
+    if (m && cache) cacheOf.set(`xl/pivotTables/${m[1]}`, `xl/pivotCache/${cache}`);
+  }
+  for (const [part, before] of parts) {
+    if (!/^xl\/pivotCache\/pivotCacheDefinition\d+\.xml$/.test(part)) continue;
+    const pivots = new Map([...r.out].filter(([p]) => cacheOf.get(p) === part));
+    const n = normalizePivotCache(before, r.out.get(part)!, pivots);
+    r.out.set(part, n.cache);
+    for (const [p, text] of n.pivots) r.out.set(p, text);
+    const pivotNames = [...pivots.values()].map((t) => attr(/<pivotTableDefinition\b[^>]*>/.exec(t)?.[0] ?? "", "name")).filter(Boolean).join(", ");
+    conflicts.push(...n.conflicts.map((c) => `${pivotNames || part}: ${c}`));
+  }
 
   // Connection: Data Source / Initial Catalog in the MSOLAP string, the cube in dbPr's command.
   let newConn = connText.replace(/<dbPr\b[^>]*>/g, (tag) => {
@@ -294,7 +305,7 @@ export async function rebindExcel(
     zip.file(part, text);
   }
   const output = await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
-  return { output, result: { ...empty, olap: true, resolutions: r.resolutions, usedIn: r.usedIn, leftover: r.leftover, invalidXml } };
+  return { output, result: { ...empty, olap: true, resolutions: r.resolutions, usedIn: r.usedIn, leftover: r.leftover, invalidXml, conflicts } };
 }
 
 /** Rebind a Tableau workbook (.twb text, or a .twbx package): msolap data sources, their fields and the connection. */
@@ -317,7 +328,7 @@ export async function rebindTableau(
     if (name) sources.add(name);
     connectionsBefore.push({ name: attr(ds, "caption") ?? name ?? "?", connection: `server=${attr(c, "server") ?? ""}; dbname=${attr(c, "dbname") ?? ""}`, cube: attr(c, "cube") ?? "" });
   }
-  const empty: MdxRebindResult = { kind: "tableau", olap: false, connectionsBefore, resolutions: [], usedIn: new Map(), leftover: [], invalidXml: [] };
+  const empty: MdxRebindResult = { kind: "tableau", olap: false, connectionsBefore, resolutions: [], usedIn: new Map(), leftover: [], invalidXml: [], conflicts: [] };
   if (!connectionsBefore.length) return { output: bytes, result: empty };
 
   const r = await rewriteParts(new Map([[twbName, text]]), () => "workbook", sources, targets, opts, levelPos, sourceColumns, overrides);
@@ -371,11 +382,12 @@ export function renderMdxReportMarkdown(file: string, outFile: string, res: MdxR
   const renamed = res.resolutions.filter((r) => r.targetName && r.targetName !== r.name).length;
   L.push(`Rebound copy: \`${outFile}\``, "", "## Summary", "", "| | Before | After |", "| --- | --- | --- |");
   for (const c of res.connectionsBefore) {
-    L.push(`| Connection ${md(c.name)} | \`${md(c.connection.slice(0, 120))}\`, cube \`${md(c.cube)}\` | server ${md(conn.server ?? "(kept)")}, catalog ${md(conn.catalog ?? "(kept)")}, cube ${md(conn.cube ?? "(kept)")} |`);
+    L.push(`| Connection ${md(c.name)} | \`${md(redactConnection(c.connection).slice(0, 120))}\`, cube \`${md(c.cube)}\` | server ${md(redactConnection(conn.server ?? "(kept)"))}, catalog ${md(conn.catalog ?? "(kept)")}, cube ${md(conn.cube ?? "(kept)")} |`);
   }
   L.push(`| MDX names | ${res.resolutions.length} | ${n("rebound") + n("override")} rebound (${n("override")} by override), ${n("unchanged")} already AtScale, ${n("unresolved")} unresolved |`,
     `| Renamed in the file | | ${renamed} |`,
     `| Validation | | ${res.invalidXml.length ? `INVALID XML: ${md(res.invalidXml.slice(0, 3).join("; "))}` : "every rewritten part is well-formed XML"}; ${res.leftover.length ? `${res.leftover.length} mapped names still present` : "no mapped SSAS name left"} |`, "");
+  if (res.conflicts.length) L.push("## Pivots to rebuild", "", ...res.conflicts.map((c) => `- ${md(c)}`), "");
   const un = res.resolutions.filter((r) => r.status === "unresolved");
   if (un.length) {
     L.push("## Unresolved", "", "They keep their SSAS names, so whatever uses them fails after refresh. Add the field to the model, or map it in the override file and run again.", "",

@@ -26,7 +26,7 @@ import type { ServiceRegistry } from "../../services/registry.js";
 import type { Logger } from "../../logging.js";
 import { commonRebindParameters, mdxNameSourceParameter, smlDirParameter, type CommonRebindParams } from "../rebind-excel-to-atscale/rebind-parameters.js";
 import { loadRebindContext, rebindMdxReportFile, reportOutputs, summarizeMappingCsv, type ReportSummary } from "../rebind-excel-to-atscale/rebind-context.js";
-import { rebindPbix, renderBeforeAfterMarkdown, renderMappingCsv } from "../rebind-powerbi-to-atscale/pbix-rebinder.js";
+import { rebindPbix, redactConnection, renderBeforeAfterMarkdown, renderMappingCsv } from "../rebind-powerbi-to-atscale/pbix-rebinder.js";
 
 const REPORT_EXT = /\.(pbix|xlsx|xlsm|twb|twbx)$/i;
 
@@ -81,7 +81,7 @@ export function renderRebindSummary(rows: ReportSummary[], conn: { server?: stri
   }
   const sorted = [...unresolved.values()].sort((a, b) => b.reports.size - a.reports.size || `${a.entity}${a.property}`.localeCompare(`${b.entity}${b.property}`));
   const L = ["# Report rebinding summary", "",
-    `Connection: XMLA server ${conn.server ?? "(kept)"}, catalog ${conn.catalog ?? "(kept)"}, cube ${conn.cube ?? "(kept)"}.`, "",
+    `Connection: XMLA server ${redactConnection(conn.server ?? "(kept)")}, catalog ${conn.catalog ?? "(kept)"}, cube ${conn.cube ?? "(kept)"}.`, "",
     "| Report | Type | Result | Fields | Rebound | By override | Already AtScale | Unresolved | With warning |",
     "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ...rows.map((r) => `| ${md(r.file)} | ${r.kind} | ${r.result} | ${r.fields} | ${r.rebound} | ${r.override} | ${r.unchanged} | ${r.unresolved} | ${r.withWarning} |`),

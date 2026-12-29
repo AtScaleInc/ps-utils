@@ -1627,7 +1627,7 @@ Generates starter Excel, Power BI and Tableau reports and test queries from an S
 |---|---|---|---|
 | `sml-dir` | Yes | | SML folder |
 | `model-name` | No | first model | Model label or `unique_name` |
-| `output-dir` | No | `reports` | Folder for every output |
+| `output-dir` | No | `output/reports` | Folder for every output |
 | `tools` | No | `excel,powerbi,tableau` | Report tools to generate |
 | `connection-file` | No | placeholder | Connections YAML (store as a secret); without it the reports point at `atscale.example.com` |
 | `connection-name` | No | `atscale` | Connection in the connections file |
@@ -1635,7 +1635,7 @@ Generates starter Excel, Power BI and Tableau reports and test queries from an S
 | `max-suggestions` | No | `25` | Most worksheets suggested |
 | `min-score` | No | `0.5` | Lowest score of a suggested worksheet |
 
-**Output:** the model, namespace and connection YAML, `excel/`, `powerbi/`, `tableau/`, `queries/`, and `REPORTS_CHECK.md` / `reports-check.json` with each step and check.
+**Output:** the model and namespace YAML (and the placeholder connection, when no `connection-file` is given), `excel/`, `powerbi/`, `tableau/`, `queries/`, and `REPORTS_CHECK.md` / `reports-check.json` with each step and check. The step fails if any check fails. Passwords in `connection-file` are not written to the output.
 
 ---
 

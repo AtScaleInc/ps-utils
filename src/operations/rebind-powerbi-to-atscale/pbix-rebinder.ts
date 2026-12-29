@@ -57,7 +57,7 @@ export type RebindOptions = {
 
 export const DEFAULT_REBIND_OPTIONS: RebindOptions = { measureEntity: "CubeMeasures", nameSource: "label", levelBinding: "hierarchy" };
 
-type Attr = { dimension: string; name: string; dataset?: string; keyColumn?: string; nameColumn?: string; isLevel: boolean; hierarchy?: string };
+type Attr = { dimension: string; name: string; dataset?: string; keyColumn?: string; nameColumn?: string; isLevel: boolean; hierarchy?: string; /** Every hierarchy the level sits in; `hierarchy` is the first. */ hierarchies?: string[] };
 type Measure = { name: string; uniqueName: string; hidden: boolean; inactive: boolean; kind: "metric" | "calculation" };
 
 export type AtScaleTargets = {
@@ -92,6 +92,14 @@ function retarget(node: any, kindKey: string, target: TargetField, sourceRef: Re
   }
 }
 const keyOf = (f: SourceField): string => `${f.entity}|${f.kind}|${f.property}`;
+
+/** Hide credentials and user names in a connection string or XMLA URL before it reaches a report or a log. */
+export function redactConnection(cs: string): string {
+  return cs
+    .replace(/(\/engine\/xmla\/)[^;/?\s]+/gi, "$1<token>")
+    .replace(/(\/xmla\/[^;/?\s]+\/)[^;/?\s]+/gi, "$1<token>")   // :10502/xmla/<organization>/<token>
+    .replace(/((?:password|pwd|user ?id|uid|user ?name|user|(?:access|auth|bearer|identity)?[ _]?token|(?:client[ _]?)?secret|api[ _]?key)\s*=\s*)(?:"[^"]*"|'[^']*'|[^;]*)/gi, "$1<redacted>");
+}
 
 /** Read a .yml tree into SML objects grouped by object_type. Skips tests and dot-folders. */
 export function readSml(dir: string): Map<string, any[]> {
@@ -151,12 +159,12 @@ export function loadAtScaleTargets(smlDir: string, modelName: string | undefined
     const dim = shown(d);
     entities.add(dim);
     // A level attribute shows in Power BI inside its hierarchy; when it sits in several, the first one is used.
-    const hierarchyOf = new Map<string, string>();
+    const hierarchiesOf = new Map<string, string[]>();
     for (const h of d.hierarchies ?? []) {
-      for (const lv of h.levels ?? []) if (!hierarchyOf.has(lv.unique_name)) hierarchyOf.set(lv.unique_name, shown(h));
+      for (const lv of h.levels ?? []) hierarchiesOf.set(lv.unique_name, [...(hierarchiesOf.get(lv.unique_name) ?? []), shown(h)]);
     }
     for (const a of d.level_attributes ?? []) {
-      attributes.push({ dimension: dim, name: shown(a), dataset: a.dataset, keyColumn: a.key_columns?.[0], nameColumn: a.name_column, isLevel: true, hierarchy: hierarchyOf.get(a.unique_name) });
+      attributes.push({ dimension: dim, name: shown(a), dataset: a.dataset, keyColumn: a.key_columns?.[0], nameColumn: a.name_column, isLevel: true, hierarchy: hierarchiesOf.get(a.unique_name)?.[0], hierarchies: hierarchiesOf.get(a.unique_name) });
     }
     for (const h of d.hierarchies ?? []) {
       for (const lv of h.levels ?? []) {
@@ -288,12 +296,15 @@ export function parseCsv(text: string): Record<string, string>[] {
 
 const csvCell = (v: string): string => (/[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
 
-/** Overrides keyed by source field: rows of the mapping CSV whose target_entity and target_property are filled in. */
+/**
+ * Overrides keyed by source field: rows of the mapping CSV whose target_entity and target_property are filled in.
+ * Excel and Tableau measures have no table ([Measures].[Name]), so a measure row may leave source_entity blank.
+ */
 export function loadOverrides(file: string): Map<string, TargetField> {
   const out = new Map<string, TargetField>();
   for (const r of parseCsv(fs.readFileSync(file, "utf8").replace(/^﻿/, ""))) {
-    if (!r.source_entity || !r.source_property || !r.target_entity || !r.target_property) continue;
     const kind = (r.kind || "column") as FieldKind;
+    if ((!r.source_entity && kind !== "measure") || !r.source_property || !r.target_entity || !r.target_property) continue;
     out.set(keyOf({ entity: r.source_entity, kind, property: r.source_property }), r.target_hierarchy
       ? { entity: r.target_entity, property: r.target_property, kind: "level", hierarchy: r.target_hierarchy }
       : { entity: r.target_entity, property: r.target_property, kind: kind === "measure" ? "measure" : "column" });
@@ -303,11 +314,24 @@ export function loadOverrides(file: string): Map<string, TargetField> {
 
 // ── Resolution ──────────────────────────────────────────────────────────────
 
+/** The override for a field; a measure row without a table applies to that measure in any table. */
+const overrideFor = (f: SourceField, overrides?: Map<string, TargetField>): TargetField | undefined =>
+  overrides?.get(keyOf(f)) ?? (f.kind === "measure" ? overrides?.get(keyOf({ ...f, entity: "" })) : undefined);
+
+/** Whether a field, not just its entity, exists in the AtScale model under exactly this name. */
+export function isTargetField(f: SourceField, t: AtScaleTargets, opts: RebindOptions): boolean {
+  if (f.kind === "measure") return f.entity === opts.measureEntity && t.measures.some((m) => m.name === f.property);
+  return t.attributes.some((a) => a.dimension === f.entity && (
+    f.kind === "column" ? a.name === f.property
+      : f.kind === "level" ? (a.hierarchies ?? []).some((h) => `${h}|${a.name}` === f.property)
+      : (a.hierarchies ?? []).includes(f.property)));
+}
+
 export function resolveField(
   f: SourceField, t: AtScaleTargets, opts: RebindOptions,
   sourceColumns?: Map<string, SsasColumn>, overrides?: Map<string, TargetField>, depth = 0,
 ): Resolution {
-  const over = overrides?.get(keyOf(f));
+  const over = overrideFor(f, overrides);
   if (over) return { source: f, target: over, status: "override", reason: "from the override file", warnings: [] };
 
   if (f.kind === "measure") {
@@ -440,7 +464,8 @@ export function decodeText(buf: Uint8Array): { text: string; utf16: boolean } {
 
 const FIELD_KINDS: Record<string, FieldKind> = { Column: "column", Measure: "measure", Hierarchy: "hierarchy", HierarchyLevel: "level" };
 
-export type FieldRef = SourceField & { page: string; visual: string };
+/** `aggregated`: the visual aggregates the field itself (Sum of a column) instead of using a measure. */
+export type FieldRef = SourceField & { page: string; visual: string; aggregated?: boolean };
 
 /** Entity a field node names, directly or through its query's alias. */
 function entityOf(expr: any, aliases: Map<string, string>): { entity?: string; alias?: string } {
@@ -468,18 +493,18 @@ function fieldOf(node: any, aliases: Map<string, string>): SourceField | undefin
   return undefined;
 }
 
-function walkFields(v: any, aliases: Map<string, string>, visit: (node: any, f: SourceField, aliases: Map<string, string>) => void): void {
-  if (Array.isArray(v)) { v.forEach((x) => walkFields(x, aliases, visit)); return; }
+function walkFields(v: any, aliases: Map<string, string>, visit: (node: any, f: SourceField, aggregated: boolean) => void, aggregated = false): void {
+  if (Array.isArray(v)) { v.forEach((x) => walkFields(x, aliases, visit, aggregated)); return; }
   if (!v || typeof v !== "object") return;
-  if (EMBEDDED in v) { walkFields(v[EMBEDDED], aliases, visit); return; }
+  if (EMBEDDED in v) { walkFields(v[EMBEDDED], aliases, visit, aggregated); return; }
   let scope = aliases;
   if (Array.isArray(v.From)) {
     scope = new Map(aliases);
     for (const f of v.From) if (f?.Name && f?.Entity) scope.set(f.Name, f.Entity);
   }
   const f = fieldOf(v, scope);
-  if (f) { visit(v, f, scope); return; }   // a field's own parts (a level's hierarchy) are not fields of their own
-  for (const x of Object.values(v)) walkFields(x, scope, visit);
+  if (f) { visit(v, f, aggregated); return; }   // a field's own parts (a level's hierarchy) are not fields of their own
+  for (const [k, x] of Object.entries(v)) walkFields(x, scope, visit, aggregated || k === "Aggregation");
 }
 
 /** The pages and visuals of a decoded layout, each with the parts that hold field references. */
@@ -501,7 +526,7 @@ function* containers(layout: any): Generator<{ page: string; visual: string; par
 export function listFieldRefs(layout: any): FieldRef[] {
   const out: FieldRef[] = [];
   for (const c of containers(layout)) {
-    for (const p of c.parts) walkFields(p, new Map(), (_n, f) => out.push({ ...f, page: c.page, visual: c.visual }));
+    for (const p of c.parts) walkFields(p, new Map(), (_n, f, aggregated) => out.push({ ...f, page: c.page, visual: c.visual, ...(aggregated && { aggregated }) }));
   }
   return out;
 }
@@ -537,8 +562,10 @@ function rewriteFields(layout: any, resolutions: Map<string, Resolution>): Map<s
       const used = new Map<string, string>();       // target entity → new alias
       const keptOld = new Set<string>();            // old aliases still referenced by unresolved fields
       const aliasFor = (entity: string): string => {
-        let a = used.get(entity);
-        if (!a) {
+        // A dimension can share its SSAS table's name: reuse that source, since naming one entity twice would cross-join it.
+        let a = used.get(entity) ?? [...old].find(([, e]) => e === entity)?.[0];
+        if (a) used.set(entity, a);
+        else {
           const base = (entity.match(/[A-Za-z]/)?.[0] ?? "t").toLowerCase();
           let i = 0; a = base;
           const taken = new Set([...used.values(), ...old.keys()]);
@@ -571,8 +598,8 @@ function rewriteFields(layout: any, resolutions: Map<string, Resolution>): Map<s
       // A From entry without an Entity is a subquery (a Top N filter, for one): keep it, rewriting the query inside.
       for (const f of v.From) if (f && !f.Entity && f.Expression) visitScope(f.Expression, scope);
       v.From = [
-        ...v.From.filter((f: any) => !f?.Entity || keptOld.has(f.Name)),
-        ...[...used].map(([entity, alias]) => ({ Name: alias, Entity: entity, Type: 0 })),
+        ...v.From.filter((f: any) => !f?.Entity || keptOld.has(f.Name) || used.get(f.Entity) === f.Name),
+        ...[...used].filter(([, alias]) => !old.has(alias)).map(([entity, alias]) => ({ Name: alias, Entity: entity, Type: 0 })),
       ];
       return;
     }
@@ -659,6 +686,7 @@ export async function rebindPbix(
     const k = keyOf(r);
     if (!resolutions.has(k)) resolutions.set(k, resolveOrKeep(r, targets, opts, sourceColumns, overrides));
   }
+  warnAggregated(refsBefore, resolutions);
   // Report-level measures (modelExtensions) are defined in the report on a model table. That table may not exist
   // on AtScale, so each moves to the measure entity, and its DAX column and measure references are renamed.
   for (const ext of layout.config?.[EMBEDDED]?.modelExtensions ?? []) {
@@ -688,11 +716,7 @@ export async function rebindPbix(
   const refsAfter = listFieldRefs(rewritten);
   const encoded = JSON.stringify(encodeTree(rewritten));
 
-  // Validation: every reference left must be an AtScale entity, or a field we reported as unresolved.
-  const unresolved = new Set([...resolutions.values()].filter((r) => r.status === "unresolved").map((r) => keyOf(r.source)));
-  const validationErrors = [...new Set(refsAfter
-    .filter((r) => !targets.entities.has(r.entity) && !unresolved.has(keyOf(r)))
-    .map((r) => `${r.entity}[${r.property}] (${r.kind}) on ${r.page}`))];
+  const validationErrors = unexpectedRefs(refsAfter, resolutions, targets, opts);
 
   zip.file("Report/Layout", utf16 ? Buffer.from(encoded, "utf16le") : Buffer.from(encoded, "utf8"), { createFolders: false });
 
@@ -724,21 +748,48 @@ async function dropSecurityBindings(zip: JSZip): Promise<void> {
 async function rewriteConnection(zip: JSZip, conn: ConnectionSettings): Promise<{ connectionBefore: string; connectionAfter: string }> {
   const connFile = zip.file("Connections");
   const connRaw = connFile ? JSON.parse(decodeText(await connFile.async("uint8array")).text) : { Version: 1, Connections: [] };
-  const hide = (cs: string) => cs.replace(/(\/engine\/xmla\/)[^;]+/i, "$1<token>");   // never print an embedded token
-  const connectionBefore = (connRaw.Connections ?? []).map((c: any) => hide(c.ConnectionString)).join(" | ");
+  const connectionBefore = (connRaw.Connections ?? []).map((c: any) => redactConnection(String(c.ConnectionString ?? ""))).join(" | ");
   if (!conn.server) return { connectionBefore, connectionAfter: `${connectionBefore} (kept)` };
   const connectionAfter = `Data Source=${conn.server};Initial Catalog=${conn.catalog};Cube=${conn.cube}`;
   connRaw.Connections = [{ Name: "EntityDataSource", ConnectionString: connectionAfter, ConnectionType: conn.connectionType }];
   delete connRaw.RemoteArtifacts;   // the published dataset it named belongs to the old model
   zip.file("Connections", Buffer.from(JSON.stringify(connRaw), "utf8"), { createFolders: false });
-  return { connectionBefore, connectionAfter: hide(connectionAfter) };
+  return { connectionBefore, connectionAfter: redactConnection(connectionAfter) };
 }
 
-/** A field already on an AtScale entity (a report partly rebound by hand) is kept as it is; anything else is resolved. */
+/** A visual that aggregates a column itself has no AtScale equivalent: a dimension attribute cannot be summed. */
+function warnAggregated(refs: FieldRef[], resolutions: Map<string, Resolution>): void {
+  for (const k of new Set(refs.filter((r) => r.aggregated).map(keyOf))) {
+    const r = resolutions.get(k);
+    if (r && r.target?.kind !== "measure") r.warnings = [...r.warnings, "aggregated in a visual (implicit Sum, Count, ...): AtScale does not aggregate a dimension attribute; use a measure instead"];
+  }
+}
+
+/** Validation: every reference left must be a field of the AtScale model, a field we mapped, or one reported as unresolved. */
+function unexpectedRefs(refs: FieldRef[], resolutions: Map<string, Resolution>, targets: AtScaleTargets, opts: RebindOptions): string[] {
+  const all = [...resolutions.values()];
+  const unresolved = new Set(all.filter((r) => r.status === "unresolved").map((r) => keyOf(r.source)));
+  const mapped = new Set(all.flatMap(({ target: t }) =>
+    t && targets.entities.has(t.entity) ? [keyOf({ entity: t.entity, kind: t.kind, property: t.kind === "level" ? `${t.hierarchy}|${t.property}` : t.property })] : []));
+  return [...new Set(refs
+    .filter((r) => !isTargetField(r, targets, opts) && !mapped.has(keyOf(r)) && !unresolved.has(keyOf(r)))
+    .map((r) => `${r.entity}[${r.property}] (${r.kind}) on ${r.page}`))];
+}
+
+/**
+ * A field already in the AtScale model (a report partly rebound by hand) is kept; anything else is resolved.
+ * Sharing an entity name proves nothing, since a dimension is often named after its SSAS table: the field itself must match.
+ */
 function resolveOrKeep(r: SourceField, targets: AtScaleTargets, opts: RebindOptions, sourceColumns?: Map<string, SsasColumn>, overrides?: Map<string, TargetField>): Resolution {
-  return targets.entities.has(r.entity)
-    ? { source: { entity: r.entity, kind: r.kind, property: r.property }, status: "unchanged", reason: "already an AtScale name", warnings: [] }
-    : resolveField(r, targets, opts, sourceColumns, overrides);
+  const source: SourceField = { entity: r.entity, kind: r.kind, property: r.property };
+  const unchanged: Resolution = { source, status: "unchanged", reason: "already an AtScale name", warnings: [] };
+  const known = !overrideFor(source, overrides) && isTargetField(source, targets, opts);
+  // A level attribute named as a plain column still has to move into its hierarchy.
+  const flatLevel = r.kind === "column" && (opts.levelBinding ?? "hierarchy") === "hierarchy"
+    && targets.attributes.some((a) => a.dimension === r.entity && a.name === r.property && a.isLevel && a.hierarchy);
+  if (known && !flatLevel) return unchanged;
+  const resolved = resolveField(source, targets, opts, sourceColumns, overrides);
+  return known && !resolved.target ? unchanged : resolved;
 }
 
 /** The display name Power BI keeps beside a queryRef: the level's "<Hierarchy> <Level>", else the field name. */
@@ -768,7 +819,7 @@ async function rebindPbir(
   };
   const refsOf = (): FieldRef[] => {
     const out: FieldRef[] = [];
-    for (const [f, d] of docs) { const w = where(f); walkFields(d, new Map(), (_n, fld) => out.push({ ...fld, ...w })); }
+    for (const [f, d] of docs) { const w = where(f); walkFields(d, new Map(), (_n, fld, aggregated) => out.push({ ...fld, ...w, ...(aggregated && { aggregated }) })); }
     return out;
   };
   const refsBefore = refsOf();
@@ -778,6 +829,7 @@ async function rebindPbir(
     if (resolutions.has(k)) continue;
     resolutions.set(k, resolveOrKeep(r, targets, opts, sourceColumns, overrides));
   }
+  warnAggregated(refsBefore, resolutions);
   // Report-level measures live in reportExtensions.json: move them to the measure entity, rename their DAX.
   const ext = docs.get("Report/definition/reportExtensions.json");
   if (ext?.entities?.length) {
@@ -812,9 +864,7 @@ async function rebindPbir(
     docs.set(f, out);
   }
   const refsAfter = refsOf();
-  const unresolved = new Set([...resolutions.values()].filter((r) => r.status === "unresolved").map((r) => keyOf(r.source)));
-  const validationErrors = [...new Set(refsAfter.filter((r) => !targets.entities.has(r.entity) && !unresolved.has(keyOf(r)))
-    .map((r) => `${r.entity}[${r.property}] (${r.kind}) on ${r.page}`))];
+  const validationErrors = unexpectedRefs(refsAfter, resolutions, targets, opts);
   // Only files whose content changed are rewritten, compact like Power BI's own; the rest keep their bytes.
   for (const [f, d] of docs) {
     const text = JSON.stringify(encodeTree(d));

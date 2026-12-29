@@ -903,7 +903,7 @@ atscale-utils rebind-powerbi-to-atscale \
 
 **What is rewritten.** Each query's `From` aliases, every `SourceRef`, property names, and the `Entity.Property` queryRef strings and keys that name them (projections, column properties, sorts, filters, data-shape queries), plus the connection. `SecurityBindings` and the old published-dataset reference are dropped, since they belonged to the old model.
 
-**Validation.** The output is re-read: every reference left must be an AtScale entity or a field reported as unresolved. Unresolved fields keep their SSAS names, so their visuals still fail until the field is added to the model or mapped in the override file. The before-vs-after report lists them, the warnings, the full mapping and every visual's fields before and after.
+**Validation.** The output is re-read: every reference left must be a field of the AtScale model or one reported as unresolved. A field counts as already rebound only when the model has that field, not merely a dimension named like its SSAS table. A column that a visual aggregates itself (an implicit Sum or Count) is rebound with a warning, since AtScale does not aggregate a dimension attribute. Credentials and user names in connection strings are hidden in the report. Unresolved fields keep their SSAS names, so their visuals still fail until the field is added to the model or mapped in the override file. The before-vs-after report lists them, the warnings, the full mapping and every visual's fields before and after.
 
 **Hierarchy levels.** A visual that uses a level of an SSAS user hierarchy is matched through the level's column, like any other column, and lands on the AtScale level that holds the same data. When the hierarchy's top level maps to a different AtScale hierarchy than this level, the field is still rebound and a warning asks to check the drill path.
 
@@ -939,6 +939,10 @@ atscale-utils rebind-excel-to-atscale \
 | `--report-output-file` | No | Report (default `<name> - rebinding report.md`) |
 
 **What is rewritten.** The workbook connection (Data Source, Initial Catalog, cube command) and every MDX name in the pivot caches, PivotTables, slicer and timeline caches, worksheets (cube formulas) and charts. Every rewritten XML part is checked for well-formedness before the workbook is written. A whole SSAS user hierarchy maps to the AtScale hierarchy of its top level. Member keys (`&[...]`) are kept and reported with a warning, since AtScale member keys can differ.
+
+**Pivot caches.** SSAS lists each column as its own hierarchy, while AtScale lists the levels of a hierarchy together, so several entries of a pivot cache can become one. The repeats are dropped and the positions that the cache fields and PivotTables use are renumbered. When a PivotTable uses two such fields together, both are kept and the report lists it under "Pivots to rebuild".
+
+In the override file, Excel and Tableau measures have a blank `source_entity`: leave it blank. Such a row applies to that measure in every report type.
 
 A workbook with an embedded data model (Power Pivot) holds a copy of the data rather than a live connection; it is skipped and reported as such.
 
@@ -1906,7 +1910,7 @@ atscale-utils generate-reports-from-sml \
 |---|---|---|---|
 | `--sml-dir` | Yes | | SML folder |
 | `--model-name` | No | first model | Model label or `unique_name` |
-| `--output-dir` | No | `reports` | Folder for every output |
+| `--output-dir` | No | `output/reports` | Folder for every output |
 | `--tools` | No | `excel,powerbi,tableau` | Report tools to generate |
 | `--connection-file` | No | placeholder | `connections.yaml` to embed; without it the reports point at `atscale.example.com` |
 | `--connection-name` | No | `atscale` | Connection in the connections file |
@@ -1914,9 +1918,9 @@ atscale-utils generate-reports-from-sml \
 | `--max-suggestions` | No | `25` | Most worksheets the namespace suggests |
 | `--min-score` | No | `0.5` | Lowest score (0-1) of a suggested worksheet |
 
-**Output:** `model.yaml`, `namespace.yaml`, `connections.yaml`, `excel/<model>.xlsx`, `powerbi/<model>/`, `tableau/<model>.twb`, `queries/xmla.json` and `queries/sql.json`, plus `REPORTS_CHECK.md` and `reports-check.json` with each step's result and each check. The operation fails if a step fails; a report that fails a check is listed in `REPORTS_CHECK.md` with the reason.
+**Output:** `model.yaml`, `namespace.yaml`, `connections.yaml` (placeholder connection only), `excel/<model>.xlsx`, `powerbi/<model>/`, `tableau/<model>.twb`, `queries/xmla.json` and `queries/sql.json`, plus `REPORTS_CHECK.md` and `reports-check.json` with each step's result and each check. The operation fails if a step or a check fails; `REPORTS_CHECK.md` gives the reason and is written either way.
 
-The placeholder connection lets the reports be reviewed and shared before the real host is known; replace the host before opening them live. A connections file given with `--connection-file` is copied into the output folder and its server, user and token are written into the reports: keep that output under `output/`.
+The placeholder connection lets the reports be reviewed and shared before the real host is known; replace the host before opening them live. A connections file given with `--connection-file` is not copied into the output folder and its passwords are left out of the reports (Excel asks for the password), but its server, user and token are written into them: keep that output under `output/`.
 
 ---
 

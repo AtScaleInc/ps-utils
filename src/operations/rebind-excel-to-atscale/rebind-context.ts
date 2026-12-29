@@ -115,7 +115,7 @@ export async function rebindMdxReportFile(
   const csv = renderMdxMappingCsv(result);
   write(outs.mapping, csv);
   write(outs.report, renderMdxReportMarkdown(path.basename(input), path.basename(outs.output), result, conn, ctx.opts.nameSource));
-  return { ...base, result: "rebound", outputs: outs, ...summarizeMappingCsv(csv), problems: [...result.invalidXml.map((e) => `invalid XML: ${e}`), ...result.leftover.map((n) => `still in the output: ${n}`)] };
+  return { ...base, result: "rebound", outputs: outs, ...summarizeMappingCsv(csv), problems: [...result.invalidXml.map((e) => `invalid XML: ${e}`), ...result.leftover.map((n) => `still in the output: ${n}`), ...result.conflicts] };
 }
 
 /** Counts from a mapping CSV (Power BI's or the MDX one: same leading columns). */
