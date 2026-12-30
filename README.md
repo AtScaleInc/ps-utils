@@ -1882,7 +1882,7 @@ users:
 connections:
   ats_connection:
     mdx:
-      url: http://template.my-account.com
+      url: http://atscale.example.com
       user: admin
       organization_id: default
       catalog_name: Telemetry
@@ -3222,13 +3222,13 @@ connections:
   ats_connection:
     installer: true
     mdx:
-      url: http://template.my-account.com
+      url: http://atscale.example.com
       user: admin
       organization_id: default
       catalog_name: Telemetry
     sql:
       dialect: postgres
-      server: template.my-account.com
+      server: atscale.example.com
       port: 15432
       database: atscale
       schema: Telemetry
