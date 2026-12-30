@@ -96,15 +96,15 @@ export class GenerateTableauFromNamespaceOperation extends TemplateOperation<Gen
     sql:
       dialect: postgres
       port: 15432
-      server: template.atscale-se-demo.com
+      server: atscale.example.com
       database: atscale
       schema: Telemetry
       user: admin
 
-<named-connection caption='jdbc:postgresql://class-i.training.atscale-se-demo.com:15432/Telemetry' name='genericjdbc.0w0lhpd1d6ifhq10hiwbx0augav7'>
+<named-connection caption='jdbc:postgresql://atscale.example.com:15432/Telemetry' name='genericjdbc.0w0lhpd1d6ifhq10hiwbx0augav7'>
 <connection class='genericjdbc' dbname='atscale' dialect='postgres' jdbcproperties='' 
-jdbcurl='jdbc:postgresql://class-i.training.atscale-se-demo.com:15432/Telemetry' port='15432' 
-schema='Telemetry' server='class-i.training.atscale-se-demo.com' username='admin' warehouse=''>
+jdbcurl='jdbc:postgresql://atscale.example.com:15432/Telemetry' port='15432' 
+schema='Telemetry' server='atscale.example.com' username='admin' warehouse=''>
 
       
 */

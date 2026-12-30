@@ -1882,7 +1882,7 @@ users:
 connections:
   ats_connection:
     mdx:
-      url: http://template.atscale-se-demo.com
+      url: http://atscale.example.com
       user: admin
       organization_id: default
       catalog_name: Telemetry
@@ -3222,13 +3222,13 @@ connections:
   ats_connection:
     installer: true
     mdx:
-      url: http://template.atscale-se-demo.com
+      url: http://atscale.example.com
       user: admin
       organization_id: default
       catalog_name: Telemetry
     sql:
       dialect: postgres
-      server: template.atscale-se-demo.com
+      server: atscale.example.com
       port: 15432
       database: atscale
       schema: Telemetry
@@ -3264,7 +3264,7 @@ connections:
   snow_demo:
     sql:
       dialect: snowflake
-      account: da37161
+      account: my-account
       warehouse: COMPUTE_WH
       database: MY_DATABASE
       schema: MY_SCHEMA
@@ -3284,7 +3284,7 @@ connections:
   snow_demo:
     sql:
       dialect: snowflake
-      account: da37161
+      account: my-account
       warehouse: COMPUTE_WH
       database: MY_DATABASE
       schema: MY_SCHEMA
